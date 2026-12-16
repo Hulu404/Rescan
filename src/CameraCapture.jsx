@@ -26,8 +26,11 @@ export function CameraCapture({ onCapture, onCancel, onGallery }) {
   const video = useRef(null);
   const guide = useRef(null);
   const stream = useRef(null);
+  const savingShot = useRef(false);
+  const captureGeneration = useRef(0);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
+  const [shootError, setShootError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -39,22 +42,38 @@ export function CameraCapture({ onCapture, onCancel, onGallery }) {
     }).catch(e => { console.error('Camera failed', e?.name, e?.message); if (!cancelled) setError(cameraError(e)); });
     return () => {
       cancelled = true;
+      if (savingShot.current) captureGeneration.current += 1;
       stream.current?.getTracks().forEach(track => track.stop());
       stream.current = null;
     };
   }, []);
 
   function handleShoot() {
+    if (savingShot.current || !ready) return;
+    setShootError('');
+    const generation = ++captureGeneration.current;
+    savingShot.current = true;
     const frame = { width: video.current.videoWidth, height: video.current.videoHeight };
     const region = coverRegion(frame, video.current.getBoundingClientRect(), guide.current.getBoundingClientRect());
-    if (!region) { console.error('Guide is outside the video frame', frame); setError('Не удалось сделать снимок. Попробуйте ещё раз.'); return; }
+    if (!region) { console.error('Guide is outside the video frame', frame); setShootError('Не удалось сделать снимок. Попробуйте ещё раз.'); savingShot.current = false; return; }
     const { x, y, width, height } = region;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    canvas.getContext('2d').drawImage(video.current, x, y, width, height, 0, 0, width, height);
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2d context unavailable');
+      ctx.drawImage(video.current, x, y, width, height, 0, 0, width, height);
+    } catch (e) {
+      console.error('Capture failed', e);
+      savingShot.current = false;
+      setShootError('Не удалось сделать снимок. Попробуйте ещё раз.');
+      return;
+    }
     canvas.toBlob(blob => {
-      if (!blob) { setError('Не удалось сохранить снимок. Попробуйте ещё раз.'); return; }
+      savingShot.current = false;
+      if (generation !== captureGeneration.current) return;
+      if (!blob) { setShootError('Не удалось сохранить снимок. Попробуйте ещё раз.'); return; }
       onCapture(new File([blob], `label-${Date.now()}.jpg`, { type: 'image/jpeg' }));
     }, 'image/jpeg', JPEG_QUALITY);
   }
@@ -63,7 +82,7 @@ export function CameraCapture({ onCapture, onCancel, onGallery }) {
     <div className="camera" role="dialog" aria-modal="true" aria-label="Съёмка этикетки">
       <video ref={video} className="camera-video" playsInline muted autoPlay />
       {!error && <div ref={guide} className="camera-guide" aria-hidden="true" />}
-      <p className="camera-hint">{error || (ready ? 'Одна этикетка целиком в рамке, без бликов. Всё за рамкой не снимается' : 'Включаем камеру…')}</p>
+      <p className="camera-hint">{error || shootError || (ready ? 'Одна коробка. Лучше лицевая сторона с квадратным кодом, можно торец' : 'Включаем камеру…')}</p>
       <div className="camera-actions">
         <button type="button" className="camera-cancel" onClick={onCancel}>Отмена</button>
         {error
