@@ -1,23 +1,43 @@
 // OCR evaluation on real label photos against a human-made ground truth.
-// Usage: node tools/ocr-eval.mjs [--no-synthetic]
+// Usage: node tools/ocr-eval.mjs [--no-synthetic] [--control]
+//   OCR_SAMPLES_DIR  folder with photos and expected.json (default samples/labels). It may lie outside
+//                    the project: photos are served to the page by Playwright, not by Vite.
+//   --control        evaluate only entries marked "control": true; by default they are skipped.
+// expected.json entry: { model, power, serial, side?: 'front'|'side', control?: boolean }; side defaults to front.
 // Runs the real tesseract.js + src/ocr pipeline in Chromium. No stubs, no network OCR services.
 // Writes the full report to test-results/ocr-report.md.
+// Exit code: 0 — no field filled wrong; 1 — at least one field filled wrong; 2 — nothing to evaluate.
 import { createServer } from 'vite';
 import { chromium } from '@playwright/test';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
 
-const DIR = 'samples/labels';
+const DIR = resolve(process.env.OCR_SAMPLES_DIR || 'samples/labels');
 const FIELDS = ['model', 'power', 'serial'];
-const expected = JSON.parse(readFileSync(`${DIR}/expected.json`, 'utf8'));
-const files = readdirSync(DIR).filter(f => /\.(png|jpe?g|webp)$/i.test(f) && expected[f]);
+const SIDES = ['front', 'side'];
+const CONTROL = process.argv.includes('--control');
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+const SAMPLE_PREFIX = '/__samples/';
+const expected = JSON.parse(readFileSync(join(DIR, 'expected.json'), 'utf8'));
+const files = readdirSync(DIR).filter(f => MIME[extname(f).toLowerCase()] && expected[f] && Boolean(expected[f].control) === CONTROL);
 // Derived variants of each real photo check orientation/scale handling; they are not new evidence of accuracy.
 const VARIANTS = process.argv.includes('--no-synthetic') ? ['original'] : ['original', 'rot90', 'rot180', 'rot270', 'skew8', 'half', 'jpeg60'];
+
+if (!files.length) {
+  console.error(`Нет снимков с эталоном в ${DIR}${CONTROL ? ' (контрольный набор)' : ''}`);
+  process.exit(2);
+}
+const sideOf = file => expected[file].side ?? 'front';
+for (const f of files) if (!SIDES.includes(sideOf(f))) throw new Error(`${f}: side должен быть front или side`);
 
 const rows = await runAll();
 const report = buildReport(rows);
 mkdirSync('test-results', { recursive: true });
 writeFileSync('test-results/ocr-report.md', report);
 console.log(report.split('## Сырой текст')[0]);
+const wrongCount = rows.reduce((n, r) => n + FIELDS.filter(f => grade(f, r.new.fields[f], r.truth[f]) === 'неверно').length, 0);
+process.exitCode = wrongCount ? 1 : 0;
+if (wrongCount) console.error(`НЕВЕРНО заполненных полей: ${wrongCount}`);
 
 async function runAll() {
   const server = await createServer({ server: { port: 5181, host: '127.0.0.1', strictPort: true }, logLevel: 'error' });
@@ -26,11 +46,16 @@ async function runAll() {
   const out = [];
   try {
     const page = await browser.newPage();
+    await page.route(`**${SAMPLE_PREFIX}*`, route => {
+      const name = decodeURIComponent(new URL(route.request().url()).pathname.slice(SAMPLE_PREFIX.length));
+      if (!files.includes(name)) return route.fulfill({ status: 404 });
+      return route.fulfill({ body: readFileSync(join(DIR, name)), contentType: MIME[extname(name).toLowerCase()] });
+    });
     await page.goto('http://127.0.0.1:5181/tools/ocr-lab.html');
     await page.waitForFunction(() => window.lab?.ready);
     for (const file of files) for (const variant of VARIANTS) {
-      const result = await page.evaluate(runOne, { url: `/${DIR}/${file}`, variant });
-      out.push({ file, variant, truth: expected[file], ...result });
+      const result = await page.evaluate(runOne, { url: SAMPLE_PREFIX + encodeURIComponent(file), variant });
+      out.push({ file, side: sideOf(file), variant, truth: expected[file], ...result });
       console.error(`done ${file} ${variant}: ${result.ms} ms`);
     }
   } finally {
@@ -45,31 +70,52 @@ function same(field, got, truth) {
   return field === 'power' ? Number(String(got).replace(',', '.')) === Number(truth) : got === truth;
 }
 
-function grade(field, got, truth, review) {
-  if (!got) return review?.candidates?.length ? 'пусто, есть варианты' : 'пусто';
-  return same(field, got, truth) ? 'верно' : 'ОШИБКА';
+/** верно | пусто | неверно — the three outcomes the acceptance thresholds are stated in. */
+function grade(field, got, truth) {
+  if (!got) return 'пусто';
+  return same(field, got, truth) ? 'верно' : 'неверно';
+}
+
+function countBy(rows, algo, field) {
+  const counts = { верно: 0, пусто: 0, неверно: 0 };
+  for (const r of rows) counts[grade(field, r[algo].fields[field], r.truth[field])]++;
+  return counts;
+}
+
+/** side × field — верно / пусто / неверно, for originals and for all variants. */
+function summaryTable(rows) {
+  const lines = ['| сторона | набор | алгоритм | поле | верно | пусто | неверно | всего |', '|---|---|---|---|---|---|---|---|'];
+  for (const side of SIDES) for (const [set, pick] of [['original', r => r.variant === 'original'], ['все варианты', () => true]]) {
+    const subset = rows.filter(r => r.side === side && pick(r));
+    if (!subset.length) continue;
+    for (const algo of ['new', 'old']) for (const f of FIELDS) {
+      const c = countBy(subset, algo, f);
+      lines.push(`| ${side} | ${set} | ${algo === 'new' ? 'новый' : 'старый'} | ${f} | ${c.верно} | ${c.пусто} | ${c.неверно} | ${subset.length} |`);
+    }
+    const allRight = subset.filter(r => FIELDS.every(f => same(f, r.new.fields[f], r.truth[f]))).length;
+    lines.push(`| ${side} | ${set} | новый | все 3 верно | ${allRight} | | | ${subset.length} |`);
+  }
+  return lines;
 }
 
 function buildReport(rows) {
-  const table = ['| изображение | вариант | алгоритм | поле | эталон | результат | оценка | пометка для сотрудника |', '|---|---|---|---|---|---|---|---|'];
-  const summary = {};
+  const table = ['| изображение | сторона | вариант | алгоритм | поле | эталон | результат | оценка | пометка для сотрудника |', '|---|---|---|---|---|---|---|---|---|'];
   for (const r of rows) for (const algo of ['old', 'new']) for (const f of FIELDS) {
     const got = r[algo].fields[f] ?? '';
-    const review = algo === 'new' ? r.new.review[f] : null;
-    const g = grade(f, got, r.truth[f], review);
-    const key = `${algo === 'old' ? 'старый' : 'новый'} / ${f}`;
-    summary[key] ??= {};
-    summary[key][g] = (summary[key][g] ?? 0) + 1;
+    const review = algo === 'new' ? r.new.review?.[f] : null;
+    const g = grade(f, got, r.truth[f]);
+    const shown = g === 'пусто' && review?.candidates?.length ? 'пусто, есть варианты' : g === 'неверно' ? 'НЕВЕРНО' : g;
     const note = review ? [review.note, review.candidates?.length ? 'варианты: ' + review.candidates.join(', ') : ''].filter(Boolean).join('; ') : '';
-    table.push(`| ${r.file} | ${r.variant} | ${algo === 'old' ? 'старый' : 'новый'} | ${f} | ${r.truth[f]} | ${got || '—'} | ${g} | ${note} |`);
+    table.push(`| ${r.file} | ${r.side} | ${r.variant} | ${algo === 'old' ? 'старый' : 'новый'} | ${f} | ${r.truth[f]} | ${got || '—'} | ${shown} | ${note} |`);
   }
   const perLabel = rows.map(r => {
     const all = algo => FIELDS.every(f => same(f, r[algo].fields[f], r.truth[f]));
-    const wrong = FIELDS.filter(f => r.new.fields[f] && !same(f, r.new.fields[f], r.truth[f]));
-    return `- ${r.file} / ${r.variant}: старый — ${all('old') ? 'все 3 верно' : 'не все'}; новый — ${all('new') ? 'все 3 верно' : 'не все'}${wrong.length ? '; НЕВЕРНО заполнено: ' + wrong.join(', ') : ''} (метод: ${r.new.method}, ${r.ms} мс)`;
+    const wrong = FIELDS.filter(f => grade(f, r.new.fields[f], r.truth[f]) === 'неверно');
+    return `- ${r.file} / ${r.side} / ${r.variant}: старый — ${all('old') ? 'все 3 верно' : 'не все'}; новый — ${all('new') ? 'все 3 верно' : 'не все'}${wrong.length ? '; НЕВЕРНО заполнено: ' + wrong.join(', ') : ''} (метод: ${r.new.method}, ${r.ms} мс)`;
   });
   const raw = rows.map(r => `### ${r.file} ${r.variant}\n\`\`\`\n${r.new.raw}\n\`\`\``);
-  return [`# Проверка OCR\n\nСнимков с эталоном: ${files.length}. Вариантов на снимок: ${VARIANTS.length} (кроме original — синтетические производные того же снимка).`, '', ...table, '', '## Итог по полям', '```', JSON.stringify(summary, null, 1), '```', '', '## По этикетке целиком', ...perLabel, '', '## Сырой текст (новый)', ...raw].join('\n');
+  const head = `# Проверка OCR\n\nНабор: ${CONTROL ? 'контрольный' : 'рабочий'}. Снимков с эталоном: ${files.length}. Вариантов на снимок: ${VARIANTS.length} (кроме original — синтетические производные того же снимка).`;
+  return [head, '', '## Итог: сторона × поле', ...summaryTable(rows), '', '## По этикетке целиком', ...perLabel, '', '## Все поля', ...table, '', '## Сырой текст (новый)', ...raw].join('\n');
 }
 
 // Runs inside the page.
