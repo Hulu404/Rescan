@@ -1,8 +1,11 @@
 // OCR evaluation on real label photos against a human-made ground truth.
-// Usage: node tools/ocr-eval.mjs [--no-synthetic] [--control]
+// Usage: node tools/ocr-eval.mjs [--no-synthetic] [--control] [--no-mode | --wrong-mode]
 //   OCR_SAMPLES_DIR  folder with photos and expected.json (default samples/labels). It may lie outside
 //                    the project: photos are served to the page by Playwright, not by Vite.
 //   --control        evaluate only entries marked "control": true; by default they are skipped.
+//   (default)        each photo is recognised in its own shooting mode: front → 'sticker', side → 'box'.
+//   --no-mode        call recognizeLabel without a mode (layout guessed from the photo, as before modes).
+//   --wrong-mode     recognise each photo in the other mode; a wrong mode must leave fields empty, never wrong.
 // expected.json entry: { model, power, serial, side?: 'front'|'side', control?: boolean }; side defaults to front.
 // Runs the real tesseract.js + src/ocr pipeline in Chromium. No stubs, no network OCR services.
 // Writes the full report to test-results/ocr-report.md.
@@ -16,6 +19,10 @@ const DIR = resolve(process.env.OCR_SAMPLES_DIR || 'samples/labels');
 const FIELDS = ['model', 'power', 'serial'];
 const SIDES = ['front', 'side'];
 const CONTROL = process.argv.includes('--control');
+const MODE_RUN = process.argv.includes('--no-mode') ? 'none' : process.argv.includes('--wrong-mode') ? 'wrong' : 'own';
+// expected.json says 'front' for stickers and 'side' for the box end (historical names).
+const MODE_OF_SIDE = { front: 'sticker', side: 'box' };
+const OTHER_MODE = { sticker: 'box', box: 'sticker' };
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 const SAMPLE_PREFIX = '/__samples/';
 const expected = JSON.parse(readFileSync(join(DIR, 'expected.json'), 'utf8'));
@@ -28,12 +35,15 @@ if (!files.length) {
   process.exit(2);
 }
 const sideOf = file => expected[file].side ?? 'front';
+const modeOf = file => MODE_RUN === 'none' ? undefined
+  : MODE_RUN === 'wrong' ? OTHER_MODE[MODE_OF_SIDE[sideOf(file)]] : MODE_OF_SIDE[sideOf(file)];
 for (const f of files) if (!SIDES.includes(sideOf(f))) throw new Error(`${f}: side должен быть front или side`);
 
 const rows = await runAll();
 const report = buildReport(rows);
 mkdirSync('test-results', { recursive: true });
 writeFileSync('test-results/ocr-report.md', report);
+console.log(`Режим: ${{ own: 'свой (front → sticker, side → box)', wrong: 'ЧУЖОЙ', none: 'без режима' }[MODE_RUN]}`);
 console.log(report.split('## Сырой текст')[0]);
 const wrongCount = rows.reduce((n, r) => n + FIELDS.filter(f => grade(f, r.new.fields[f], r.truth[f]) === 'неверно').length, 0);
 process.exitCode = wrongCount ? 1 : 0;
@@ -54,8 +64,8 @@ async function runAll() {
     await page.goto('http://127.0.0.1:5181/tools/ocr-lab.html');
     await page.waitForFunction(() => window.lab?.ready);
     for (const file of files) for (const variant of VARIANTS) {
-      const result = await page.evaluate(runOne, { url: SAMPLE_PREFIX + encodeURIComponent(file), variant });
-      out.push({ file, side: sideOf(file), variant, truth: expected[file], ...result });
+      const result = await page.evaluate(runOne, { url: SAMPLE_PREFIX + encodeURIComponent(file), variant, mode: modeOf(file) });
+      out.push({ file, side: sideOf(file), mode: modeOf(file), variant, truth: expected[file], ...result });
       console.error(`done ${file} ${variant}: ${result.ms} ms`);
     }
   } finally {
@@ -119,7 +129,7 @@ function buildReport(rows) {
 }
 
 // Runs inside the page.
-async function runOne({ url, variant }) {
+async function runOne({ url, variant, mode }) {
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const rotation = { rot90: 90, rot180: 180, rot270: 270 }[variant] ?? 0;
   const k = variant === 'half' ? 0.5 : 1;
@@ -142,6 +152,6 @@ async function runOne({ url, variant }) {
   await worker.setParameters({ tessedit_pageseg_mode: '6' });
   const old = { fields: window.lab.parseLabelLegacy((await worker.recognize(input)).data.text) };
   const started = performance.now();
-  const res = await window.lab.recognizeLabel(input, worker);
+  const res = await window.lab.recognizeLabel(input, worker, mode ? { mode } : {});
   return { old, new: { fields: res.fields, review: res.review, raw: res.raw, method: res.method }, ms: Math.round(performance.now() - started) };
 }
