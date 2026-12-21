@@ -132,7 +132,7 @@ async function scan(page, { format, neighbour, ...options }) {
         return { data: { text: options.empty || options.slow ? '' : text, confidence: 95 } };
       },
     };
-    const { crops, ...result } = await recognizeLabel(file, worker, { framed: options.framed ?? true });
+    const { crops, ...result } = await recognizeLabel(file, worker, { framed: options.framed ?? true, ...(options.mode ? { mode: options.mode } : {}) });
     const elapsed = started ? performance.now() - started : 0;
     if (options.slow) {
       finish();
@@ -426,4 +426,71 @@ test('a decoder exception is logged and does not break plate OCR', async ({ page
   const result = await scan(page, { format: 'DataMatrix' });
   expect(errors.some(message => message.includes('reader failed'))).toBe(true);
   expect(result).toMatchObject({ method: 'plate', fields: FIELDS, misframed: false });
+});
+
+// Shooting modes (owner, 21.12): the employee says what is in the guide. A sticker is read with the
+// sticker layout and DataMatrix only, a box end with the side layout and Code 39 only.
+const STICKER_NOTE = 'Похоже на наклейку — переключите режим на «Наклейка»';
+const BOX_NOTE = 'Похоже на коробку — переключите режим на «Коробка»';
+
+test('without a mode the result says no mode switch is suggested', async ({ page }) => {
+  expect(await scan(page, { format: 'DataMatrix' })).toMatchObject({ fields: FIELDS, suggestedMode: null });
+});
+
+test('sticker mode reads a sticker with its DataMatrix', async ({ page }) => {
+  expect(await scan(page, { format: 'DataMatrix', mode: 'sticker' })).toMatchObject({
+    fields: FIELDS, method: 'code+text', misframed: false, suggestedMode: null,
+  });
+});
+
+test('box mode reads a box end with its Code 39', async ({ page }) => {
+  expect(await scan(page, { format: 'Code39', mode: 'box' })).toMatchObject({
+    fields: FIELDS, method: 'code+text', misframed: false, suggestedMode: null, serialMark: true,
+  });
+});
+
+test('box mode forces the side layout on a plate that looks like a sticker', async ({ page }) => {
+  // The red mark sits only in the sticker SN window, so it shows which layout was used.
+  const auto = await scan(page, {});
+  const box = await scan(page, { mode: 'box' });
+  expect(auto.serialMark).toBe(true);
+  expect(box).toMatchObject({ serialMark: false, suggestedMode: null });
+});
+
+test('sticker mode forces the sticker layout on a navy plate shaped like a box end', async ({ page }) => {
+  const auto = await scan(page, { side: true, blue: '#142a6e' });
+  const sticker = await scan(page, { side: true, blue: '#142a6e', mode: 'sticker' });
+  expect(auto.serialMark).toBe(true);
+  expect(sticker).toMatchObject({ serialMark: false, suggestedMode: null });
+});
+
+test('sticker mode on a light box-end plate without a code leaves every field empty and suggests box', async ({ page }) => {
+  // image_v2 turned 180°: Code 39 not decoded, the sticker layout read SYG60WF instead of SY60WF.
+  const result = await scan(page, { side: true, mode: 'sticker' });
+  expect(result).toMatchObject({ fields: EMPTY, method: 'wrong-mode', misframed: false, suggestedMode: 'box' });
+  for (const review of Object.values(result.review)) expect(review).toMatchObject({ needsCheck: true, note: BOX_NOTE, candidates: [] });
+});
+
+for (const [mode, format, suggestedMode, note] of [['box', 'DataMatrix', 'sticker', STICKER_NOTE], ['sticker', 'Code39', 'box', BOX_NOTE]]) {
+  test(`${mode} mode on a ${format} label leaves every field empty and suggests ${suggestedMode}`, async ({ page }) => {
+    const result = await scan(page, { format, mode });
+    expect(result).toMatchObject({ fields: EMPTY, method: 'wrong-mode', misframed: false, suggestedMode });
+    for (const review of Object.values(result.review)) expect(review).toMatchObject({ needsCheck: true, note, candidates: [] });
+  });
+}
+
+for (const [mode, format] of [['sticker', 'DataMatrix'], ['box', 'Code39']]) {
+  test(`two distinct serials still require a retake in ${mode} mode`, async ({ page }) => {
+    expect(await scan(page, { format, neighbour: format, mode })).toMatchObject({
+      fields: EMPTY, method: 'misframed', misframed: true, suggestedMode: null,
+    });
+  });
+}
+
+test('an unknown mode is rejected instead of guessing', async ({ page }) => {
+  const message = await page.evaluate(async () => {
+    const { recognizeLabel } = await import('/src/ocr/recognize.js');
+    try { await recognizeLabel(new Blob(), {}, { mode: 'label' }); return 'no error'; } catch (error) { return error.message; }
+  });
+  expect(message).toContain('label');
 });

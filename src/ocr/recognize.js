@@ -27,6 +27,16 @@ const CODE_WINDOWS = {
   Code39: { along: 1.60, across: 0.20, minWidth: 1.15, maxWidth: 1.90, left: 0.68, right: 2.52, top: 0.02, bottom: 0.38 },
 };
 const CODE_CENTRE_TOLERANCE = 0.11;
+// Shooting modes chosen by the employee: the layout and the only code format that may fill fields.
+const MODES = {
+  sticker: { format: 'DataMatrix', side: false },
+  box: { format: 'Code39', side: true },
+};
+const MODE_OF_FORMAT = { DataMatrix: 'sticker', Code39: 'box' };
+const WRONG_MODE_NOTES = {
+  sticker: 'Похоже на наклейку — переключите режим на «Наклейка»',
+  box: 'Похоже на коробку — переключите режим на «Коробка»',
+};
 const MAX_RETRY_WIDTH = 4096;
 const TEXT_CHECK_MS = 1000;
 // Inside the plate-anchored SN window the row position already identifies the serial.
@@ -56,11 +66,18 @@ const AUTO_PAGE = '3';
 /**
  * @param {Blob} file  photo from camera or gallery
  * @param {{recognize:Function,setParameters:Function}} worker  tesseract.js worker ('eng')
- * @param {{framed?:boolean}} [options]  framed: the photo is the camera guide area, so the target label is
- *   the one in its middle and labels cut by the border are neighbours
- * @returns {Promise<{fields:{model:string,power:string,serial:string}, review:object, crops:object, raw:string, method:string, misframed:boolean}>}
+ * @param {{framed?:boolean, mode?:'sticker'|'box'}} [options]  framed: the photo is the camera guide area, so
+ *   the target label is the one in its middle and labels cut by the border are neighbours. mode: what the
+ *   employee is shooting; it fixes the layout and the code format. Without it both are guessed from the photo.
+ * @returns {Promise<{fields:{model:string,power:string,serial:string}, review:object, crops:object, raw:string,
+ *   method:string, misframed:boolean, suggestedMode:null|'sticker'|'box'}>}
  */
-export async function recognizeLabel(file, worker, { framed = false } = {}) {
+export async function recognizeLabel(file, worker, { framed = false, mode } = {}) {
+  if (mode !== undefined && !Object.hasOwn(MODES, mode)) throw new Error(`Unknown shooting mode: ${mode}`);
+  return { suggestedMode: null, ...await recognizeInMode(file, worker, framed, MODES[mode]) };
+}
+
+async function recognizeInMode(file, worker, framed, mode) {
   let bitmap;
   try {
     bitmap = await loadBitmap(file);
@@ -70,19 +87,25 @@ export async function recognizeLabel(file, worker, { framed = false } = {}) {
     return combine([], await readPages([{ label: 'файл', image: () => file }], worker, 'undecoded-file'));
   }
   try {
-    const codes = await readSerialCodes(bitmap);
-    if (multipleSerials(codes)) return combine(codes, null);
+    const allCodes = await readSerialCodes(bitmap);
+    if (multipleSerials(allCodes)) return combine(allCodes, null);
+    const codes = mode ? allCodes.filter(code => code.format === mode.format) : allCodes;
+    const foreign = allCodes.filter(code => !codes.includes(code) && (!framed || isCentralCode(code.box, bitmap)));
+    // The label in the guide carries the other mode's code: its layout would fill fields from the wrong places.
+    if (!codes.length && foreign.length) return wrongModeResult(MODE_OF_FORMAT[foreign[0].format]);
     const target = framed ? findFramedPlate(bitmap) : null;
     // Only neighbouring or cut labels are in the guide: reading the page would return someone else's values.
     if (target && !target.plate && target.found > 0) return emptyResult('misframed', MISFRAMED_NOTE);
     const plate = target ? target.plate : findModelPlate(bitmap);
-    const selected = await selectCodes(bitmap, codes, plate, framed);
+    const selected = await selectCodes(bitmap, codes, plate, framed, mode ? [mode.format] : Object.keys(CODE_WINDOWS));
     if (multipleSerials(selected.codes)) return combine(selected.codes, null);
     const hasCode = selected.codes.length > 0;
+    // Stickers have a navy plate; a light plate is a box end. Read with the sticker layout it gave a wrong model.
+    if (mode && !mode.side && !hasCode && plate?.isLight) return wrongModeResult('box');
     const rejected = !hasCode && codes.length > 0;
     const readText = async reader => {
       if (plate) {
-        const located = await recognizeByPlate(bitmap, selected.frame ?? plate, reader, selected.format);
+        const located = await recognizeByPlate(bitmap, selected.frame ?? plate, reader, selected.format, mode?.side);
         if (located.found || hasCode) return located.result;
         if (framed || rejected) return emptyResult('unreadable', UNREADABLE_NOTE);
       }
@@ -141,7 +164,7 @@ async function retryWindow(bitmap, frame, format) {
   return (await readSerialCodes(crop)).filter(code => code.format === format && matchesPlate(code, origin));
 }
 
-async function selectCodes(bitmap, codes, plate, framed) {
+async function selectCodes(bitmap, codes, plate, framed, formats) {
   if (!plate) return { codes: framed ? codes.filter(code => isCentralCode(code.box, bitmap)) : codes };
   const frames = framed ? [plate] : [plate, { ...plate, angle: plate.angle + Math.PI }];
   for (const frame of frames) {
@@ -150,7 +173,7 @@ async function selectCodes(bitmap, codes, plate, framed) {
   }
   // ZXing stops at the first successful scale, even if it only decoded a neighbour.
   for (const frame of frames) {
-    for (const format of Object.keys(CODE_WINDOWS)) {
+    for (const format of formats) {
       const matches = await retryWindow(bitmap, frame, format);
       if (!matches.length) continue;
       const all = [...codes, ...matches];
@@ -230,6 +253,10 @@ function emptyResult(method, note) {
   return { fields: Object.fromEntries(names.map(name => [name, ''])), review, crops: {}, raw: '', method, misframed: method === 'misframed' };
 }
 
+function wrongModeResult(suggestedMode) {
+  return { ...emptyResult('wrong-mode', WRONG_MODE_NOTES[suggestedMode]), suggestedMode };
+}
+
 async function orientByModel(bitmap, plate, worker) {
   let best = null;
   for (const flip of [0, Math.PI]) {
@@ -241,11 +268,11 @@ async function orientByModel(bitmap, plate, worker) {
   return best.frame;
 }
 
-async function recognizeByPlate(bitmap, plate, worker, format) {
+async function recognizeByPlate(bitmap, plate, worker, format, forcedSide) {
   await worker.setParameters({ tessedit_pageseg_mode: SINGLE_LINE });
   const frame = format ? plate : await orientByModel(bitmap, plate, worker);
   // Glare can remove half of a side plate. Its colour still identifies the layout.
-  const side = format ? format === 'Code39' : plate.isLight || plate.thickness / plate.length >= SIDE_THICKNESS_RATIO;
+  const side = forcedSide ?? (format ? format === 'Code39' : plate.isLight || plate.thickness / plate.length >= SIDE_THICKNESS_RATIO);
   const windows = side ? SIDE_WINDOWS : WINDOWS;
   const fields = {}, review = {}, crops = {}, raw = [];
   let found = 0;
