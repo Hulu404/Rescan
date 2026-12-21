@@ -479,3 +479,102 @@ test('stale recognition cannot overwrite a newer scan',async({page})=>{
  await expect(page.getByRole('alert')).toHaveCount(0);
  await expect(page.getByText('из кода')).toHaveCount(3);
 });
+// Shooting modes (owner, 21.12): the employee picks «Коробка» or «Наклейка» once per session.
+const RECOGNIZE_RECORDING='export async function recognizeLabel(file,worker,options){(window.__scanOptions||=[]).push(options);return window.__scanResult;}';
+async function stubRecordingScan(page,session,result){
+ await stubScan(page,session,result);
+ await page.route('**/src/ocr/recognize.js*',route=>route.fulfill({contentType:'application/javascript',body:RECOGNIZE_RECORDING}));
+}
+const scanOptions=page=>page.evaluate(()=>window.__scanOptions||[]);
+const modeButton=(page,name)=>page.getByRole('group',{name:'Что снимаем'}).getByRole('button',{name,exact:true});
+const WRONG_MODE_SCAN={
+ fields:{model:'',power:'',serial:''},
+ review:Object.fromEntries(['model','power','serial'].map(k=>[k,{status:'missing',candidates:[],needsCheck:true,note:'Похоже на наклейку — переключите режим на «Наклейка»'}])),
+ crops:{},raw:'',method:'wrong-mode',misframed:false,suggestedMode:'sticker',
+};
+test('gallery scans are read in the selected shooting mode',async({page})=>{
+ await stubRecordingScan(page,session0(),CODE_SCAN);
+ await openFreshSession(page);
+ await expect(modeButton(page,'Коробка')).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByText('Торец одной коробки целиком в рамке')).toBeVisible();
+ await page.locator('input[type=file]').first().setInputFiles(tinyPng);
+ await expect(page.getByLabel('Модель линзы',{exact:true})).toHaveValue('CNW0T2');
+ await page.getByRole('button',{name:'Отменить снимок'}).click();
+ await modeButton(page,'Наклейка').click();
+ await expect(modeButton(page,'Наклейка')).toHaveAttribute('aria-pressed','true');
+ await expect(modeButton(page,'Коробка')).toHaveAttribute('aria-pressed','false');
+ await expect(page.getByText('Одна наклейка в центре рамки')).toBeVisible();
+ await page.locator('input[type=file]').nth(1).setInputFiles(tinyPng);
+ await expect(page.getByLabel('Модель линзы',{exact:true})).toHaveValue('CNW0T2');
+ expect(await scanOptions(page)).toEqual([{framed:false,mode:'box'},{framed:false,mode:'sticker'}]);
+});
+test('the camera shows the mode, can switch it and shoots in it',async({page})=>{
+ await page.addInitScript(()=>{navigator.mediaDevices.getUserMedia=async()=>{const c=document.createElement('canvas');c.width=1280;c.height=720;const x=c.getContext('2d');const draw=()=>{x.fillStyle='#fff';x.fillRect(0,0,1280,720);requestAnimationFrame(draw);};draw();return c.captureStream(30);};});
+ await stubRecordingScan(page,session0(),CODE_SCAN);
+ await openFreshSession(page);
+ await page.getByRole('button',{name:'Камера',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'Съёмка этикетки'});
+ await expect(dialog.getByText('Торец одной коробки целиком в рамке')).toBeVisible();
+ await dialog.getByRole('button',{name:'Наклейка',exact:true}).click();
+ await expect(dialog.getByRole('button',{name:'Наклейка',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(dialog.getByText('Одна наклейка в центре рамки')).toBeVisible();
+ await page.getByRole('button',{name:'Снять'}).click();
+ await expect(page.getByLabel('Модель линзы',{exact:true})).toHaveValue('CNW0T2');
+ expect(await scanOptions(page)).toEqual([{framed:true,mode:'sticker'}]);
+ await expect(modeButton(page,'Наклейка')).toHaveAttribute('aria-pressed','true');
+});
+test('the mode is remembered for the session after a reload',async({page})=>{
+ await stubRecordingScan(page,session0(),CODE_SCAN);
+ await openFreshSession(page);
+ await modeButton(page,'Наклейка').click();
+ await page.reload();
+ await openFreshSession(page);
+ await expect(modeButton(page,'Наклейка')).toHaveAttribute('aria-pressed','true');
+ await page.locator('input[type=file]').first().setInputFiles(tinyPng);
+ await expect(page.getByLabel('Модель линзы',{exact:true})).toHaveValue('CNW0T2');
+ expect(await scanOptions(page)).toEqual([{framed:false,mode:'sticker'}]);
+});
+test('blocked storage does not break the mode switch',async({page})=>{
+ await page.addInitScript(()=>{const fail=()=>{throw new DOMException('blocked','SecurityError');};Storage.prototype.getItem=fail;Storage.prototype.setItem=fail;});
+ await stubRecordingScan(page,session0(),CODE_SCAN);
+ await openFreshSession(page);
+ await expect(modeButton(page,'Коробка')).toHaveAttribute('aria-pressed','true');
+ await modeButton(page,'Наклейка').click();
+ await page.locator('input[type=file]').first().setInputFiles(tinyPng);
+ await expect(page.getByLabel('Модель линзы',{exact:true})).toHaveValue('CNW0T2');
+ expect(await scanOptions(page)).toEqual([{framed:false,mode:'sticker'}]);
+});
+test('a label of the other type blocks add and offers to switch the mode',async({page})=>{
+ await stubRecordingScan(page,session0(),WRONG_MODE_SCAN);
+ await openFreshSession(page);
+ await page.locator('input[type=file]').first().setInputFiles(tinyPng);
+ await expect(page.getByRole('alert')).toContainText('Похоже на наклейку — переключите режим на «Наклейка»');
+ await expect(page.getByRole('button',{name:'Добавить',exact:true})).toBeDisabled();
+ await page.getByRole('button',{name:'Переключить на «Наклейка»'}).click();
+ await expect(modeButton(page,'Наклейка')).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('alert')).toHaveCount(0);
+ await expect(page.getByRole('heading',{name:'Сфотографируйте этикетку'})).toBeVisible();
+});
+test('a wrong-mode draft can still be added after manual entry',async({page})=>{
+ await stubRecordingScan(page,session0(),WRONG_MODE_SCAN);
+ await openFreshSession(page);
+ await page.locator('input[type=file]').first().setInputFiles(tinyPng);
+ await page.getByLabel('Модель линзы',{exact:true}).fill('CNW0T2');
+ await page.getByLabel('Серийный номер (SN)',{exact:true}).fill('26187115 027');
+ await expect(page.getByRole('button',{name:'Добавить',exact:true})).toBeEnabled();
+});
+test('a misframed sticker asks to aim at one sticker',async({page})=>{
+ await stubRecordingScan(page,session0(),MISFRAMED_SCAN);
+ await openFreshSession(page);
+ await modeButton(page,'Наклейка').click();
+ await page.locator('input[type=file]').first().setInputFiles(tinyPng);
+ await expect(page.getByRole('alert')).toContainText('В рамке несколько наклеек. Наведите на одну');
+ await expect(page.getByText('В кадре две коробки')).toHaveCount(0);
+});
+test('the mode switch fits a 390 px screen',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await stubRecordingScan(page,session0(),CODE_SCAN);
+ await openFreshSession(page);
+ await expect(modeButton(page,'Наклейка')).toBeVisible();
+ await noHorizontalOverflow(page);
+});

@@ -14,4 +14,10 @@
 .camera-shutter{flex:0 0 auto;width:72px;height:72px;border-radius:50%;border:5px solid #fff;background:#29b59e;padding:0;box-shadow:0 0 0 3px rgba(41,181,158,.45)}
 .camera-shutter:active{transform:scale(.94)}
 .camera-shutter:disabled{opacity:.45}
-.camera-actions .primary{flex:0 0 auto}
+.camera-actions .primary{flex:0 0 auto}.mode-switch{display:flex;gap:4px;margin:12px 0 0;padding:4px;border-radius:10px;background:#e8eef0}
+.mode-switch button{flex:1 1 0;min-width:0;border:0;border-radius:8px;padding:10px 8px;background:transparent;color:#4a6470;font-size:13px;font-weight:700}
+.mode-switch button[aria-pressed="true"]{background:#fff;color:#17323d;box-shadow:0 1px 3px rgba(23,50,61,.18)}
+.camera-mode{position:relative;width:100%;max-width:320px;margin:0 0 12px;background:rgba(255,255,255,.14)}
+.camera-mode button{color:#fff}
+.camera-mode button[aria-pressed="true"]{background:#fff;color:#071a22}
+.banner-action{display:block;margin-top:10px}

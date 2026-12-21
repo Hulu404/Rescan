@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { coverRegion } from '../shared/frame.js';
+import { MODE_HINTS, ModeSwitch } from './ShootingMode.jsx';
 
 // In-app camera via getUserMedia. Telegram's Android WebView ignores <input capture> and opens the
 // gallery instead (bugs.telegram.org/c/44936), so the live stream is the reliable way to shoot.
@@ -20,9 +21,9 @@ function cameraError(error) {
 /**
  * Full-screen camera with a framing guide and a shutter button.
  * Only the area inside the guide is photographed; the rest of the view is never captured.
- * @param {{onCapture:(file:File)=>void, onCancel:()=>void, onGallery:()=>void}} props
+ * @param {{mode:'box'|'sticker', onModeChange:(mode:string)=>void, onCapture:(file:File)=>void, onCancel:()=>void, onGallery:()=>void}} props
  */
-export function CameraCapture({ onCapture, onCancel, onGallery }) {
+export function CameraCapture({ mode, onModeChange, onCapture, onCancel, onGallery }) {
   const video = useRef(null);
   const guide = useRef(null);
   const stream = useRef(null);
@@ -82,7 +83,8 @@ export function CameraCapture({ onCapture, onCancel, onGallery }) {
     <div className="camera" role="dialog" aria-modal="true" aria-label="Съёмка этикетки">
       <video ref={video} className="camera-video" playsInline muted autoPlay />
       {!error && <div ref={guide} className="camera-guide" aria-hidden="true" />}
-      <p className="camera-hint">{error || shootError || (ready ? 'Одна коробка. Лучше лицевая сторона с квадратным кодом, можно торец' : 'Включаем камеру…')}</p>
+      {!error && <ModeSwitch mode={mode} onChange={onModeChange} className="camera-mode" />}
+      <p className="camera-hint">{error || shootError || (ready ? MODE_HINTS[mode] : 'Включаем камеру…')}</p>
       <div className="camera-actions">
         <button type="button" className="camera-cancel" onClick={onCancel}>Отмена</button>
         {error
