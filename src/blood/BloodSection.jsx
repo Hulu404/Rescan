@@ -15,15 +15,16 @@ const TEXT_FIELDS = [
   { key: 'fullName', label: 'ФИО', maxLength: 120 },
   { key: 'birthDate', label: 'Дата рождения', maxLength: 10, inputMode: 'decimal', placeholder: 'ДД.ММ.ГГГГ' },
 ];
+const tg = window.Telegram?.WebApp;
 const PHOTO_TYPES = /^image\/(jpeg|png|webp|bmp)$/;
 const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
 
 /**
  * Photo of the card's first page → checked fields → procedure → filled laboratory form.
  * Prototype: nothing is saved, neither on the server nor on the device.
- * @param {{zone:string}} props
+ * @param {{zone:string, onDataChange?:(hasData:boolean)=>void}} props
  */
-export function BloodSection({ zone }) {
+export function BloodSection({ zone, onDataChange }) {
   const [photo, setPhoto] = useState('');
   const [fields, setFields] = useState(EMPTY);
   const [review, setReview] = useState({});
@@ -38,16 +39,31 @@ export function BloodSection({ zone }) {
   const worker = useRef(null);
   const gallery = useRef(null);
   const nativeCamera = useRef(null);
+  // A reading started for an earlier photo or visit must not fill the fields of the current one.
+  const scanGeneration = useRef(0);
   const items = useMemo(() => form && layoutBloodForm(form.patient, form.procedure, form.sampleDate), [form]);
   const reading = progress !== null;
   // The card date is shown for reference only and does not go to the form, so it needs no confirmation.
   const { cardDate: _reference, ...formReview } = review;
   const mustConfirm = needsConfirmation(formReview);
 
-  useEffect(() => () => { worker.current?.then(ready => ready.terminate()).catch(() => {}); }, []);
+  const hasData = Boolean(photo || form || procedure || Object.values(fields).some(value => value.trim()));
+
+  useEffect(() => () => { scanGeneration.current += 1; worker.current?.then(ready => ready.terminate()).catch(() => {}); }, []);
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo); }, [photo]);
+  useEffect(() => { onDataChange?.(hasData); }, [hasData]);
+  // Telegram asks before closing, and the browser before leaving, while patient data is on screen.
+  useEffect(() => {
+    if (!hasData) return undefined;
+    tg?.enableClosingConfirmation?.();
+    const warn = event => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => { window.removeEventListener('beforeunload', warn); tg?.disableClosingConfirmation?.(); };
+  }, [hasData]);
 
   function reset() {
+    scanGeneration.current += 1;
+    setProgress(null);
     setPhoto(''); setFields(EMPTY); setReview({}); setCrops({}); setProcedure(''); setConfirmed(false); setError(''); setForm(null);
   }
 
@@ -62,20 +78,27 @@ export function BloodSection({ zone }) {
     if (!PHOTO_TYPES.test(file.type)) { setError('Выберите фотографию JPEG, PNG или WebP.'); return; }
     if (file.size > MAX_PHOTO_BYTES) { setError('Фотография должна быть меньше 20 МБ'); return; }
     reset();
+    const generation = scanGeneration.current;
     setPhoto(URL.createObjectURL(file));
     setProgress(0);
     try {
       const result = await recognizeCard(file, await getWorker());
+      if (generation !== scanGeneration.current) return;
       setFields(result.fields); setReview(result.review); setCrops(result.crops);
     } catch (cause) {
-      console.error('Card OCR failed', cause);
+      if (generation !== scanGeneration.current) return;
+      console.error('Card OCR failed', cause?.name);
       setError('Не удалось распознать лист. Заполните поля вручную или сделайте новый снимок.');
     } finally {
-      setProgress(null);
+      if (generation === scanGeneration.current) setProgress(null);
     }
   }
 
-  function change(key, value) { setFields(old => ({ ...old, [key]: value })); }
+  // The employee's own value replaces the reading: only this field's recognition flag goes away.
+  function change(key, value) {
+    setFields(old => ({ ...old, [key]: value }));
+    setReview(old => { if (!(key in old)) return old; const { [key]: _edited, ...rest } = old; return rest; });
+  }
 
   function makeForm(event) {
     event.preventDefault();

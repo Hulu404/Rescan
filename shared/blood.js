@@ -93,7 +93,8 @@ export function settleSex(underlined, fullName) {
   const implied = sexFromName(fullName);
   if (underlined && implied && underlined !== implied) return { value: '', needsCheck: true, note: 'Подчёркнутый пол не сходится с отчеством — выберите по карте', candidates: [] };
   if (underlined) return { value: underlined, needsCheck: !implied, note: implied ? '' : NOTES.single, candidates: [] };
-  if (implied) return { value: implied, needsCheck: true, note: 'Определён по отчеству — сверьте с картой', candidates: [] };
+  // Not filled from the patronymic: the employee picks it on the card (values are not guessed).
+  if (implied) return { value: '', needsCheck: true, note: `Не прочитано — выберите по карте. По отчеству: ${implied === 'Ж' ? 'женский' : 'мужской'}`, candidates: [] };
   return { value: '', needsCheck: true, note: 'Не прочитано — выберите по карте', candidates: [] };
 }
 

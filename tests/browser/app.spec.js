@@ -15,7 +15,7 @@ test('scan, correct, retry without losing draft, then add next lens',async({page
   if(path==='/api/sessions')return route.fulfill({json:{sessions:[],timeZone:'Europe/Moscow'}});
   return route.fulfill({json:{session,rows:[]}});
  });
- await page.goto('/');await page.getByRole('button',{name:'Начать сканирование'}).click();
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();await page.getByRole('button',{name:'Начать сканирование'}).click();
  await page.locator('input[type=file]').first().setInputFiles({name:'label.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5V8AAAAASUVORK5CYII=','base64')});
  await expect(page.getByLabel('Модель линзы',{exact:true})).toHaveValue('ABX42');
  await page.getByLabel('Оптическая сила, D',{exact:true}).fill('-2,5');
@@ -40,7 +40,7 @@ test('resume session, export, and display saved values',async({page})=>{
   if(url.pathname==='/api/sessions')return route.fulfill({json:{timeZone:'Europe/Moscow',sessions:[session]}});
   return route.fulfill({json:{session,rows:[{id:'lens-1',model:'ABX42',power:-2.5,serial:'001234 007',scanned_at:'2026-11-18T22:30:00Z'}]}});
  });
- await page.goto('/');
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();
  await expect(page.getByRole('heading',{name:'Каждая линза на учёте.'})).toBeVisible();
  await page.getByRole('button',{name:/Сессия от/}).click();
  await expect(page.getByText('SN 001234 007')).toBeVisible();
@@ -60,7 +60,7 @@ test('camera button shoots in-app through getUserMedia, not the file picker',asy
  await page.route('**/tesseract__js.js*',route=>route.fulfill({contentType:'application/javascript',body:OCR_STUB}));
  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;if(path==='/api/sessions'&&route.request().method()==='POST')return route.fulfill({json:session});if(path==='/api/sessions')return route.fulfill({json:{sessions:[],timeZone:'Europe/Moscow'}});return route.fulfill({json:{session,rows:[]}});});
  let chooser=false;page.on('filechooser',()=>{chooser=true;});
- await page.goto('/');await page.getByRole('button',{name:'Начать сканирование'}).click();
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();await page.getByRole('button',{name:'Начать сканирование'}).click();
  await page.getByRole('button',{name:'Камера',exact:true}).click();
  await expect(page.getByRole('dialog',{name:'Съёмка этикетки'})).toBeVisible();
  await page.getByRole('button',{name:'Снять'}).click();
@@ -75,7 +75,7 @@ test('only the area inside the guide is photographed',async({page})=>{
  await page.addInitScript(()=>{navigator.mediaDevices.getUserMedia=async()=>{const c=document.createElement('canvas');c.width=1080;c.height=1920;const x=c.getContext('2d');const draw=()=>{x.fillStyle='#f00';x.fillRect(0,0,1080,1920);x.fillStyle='#0f0';x.fillRect(0,780,1080,305);requestAnimationFrame(draw);};draw();return c.captureStream(30);};});
  await page.route('**/tesseract__js.js*',route=>route.fulfill({contentType:'application/javascript',body:OCR_STUB}));
  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;if(path==='/api/sessions'&&route.request().method()==='POST')return route.fulfill({json:session});if(path==='/api/sessions')return route.fulfill({json:{sessions:[],timeZone:'Europe/Moscow'}});return route.fulfill({json:{session,rows:[]}});});
- await page.goto('/');await page.getByRole('button',{name:'Начать сканирование'}).click();
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();await page.getByRole('button',{name:'Начать сканирование'}).click();
  await page.getByRole('button',{name:'Камера',exact:true}).click();
  await page.getByRole('button',{name:'Снять'}).click();
  const photo=page.getByAltText('Сфотографированная этикетка линзы');
@@ -89,7 +89,7 @@ test('camera refusal offers the gallery instead of a dead end',async({page})=>{
  const session=session0();
  await page.addInitScript(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('denied','NotAllowedError');};});
  await page.route('**/api/**',route=>{const path=new URL(route.request().url()).pathname;if(path==='/api/sessions'&&route.request().method()==='POST')return route.fulfill({json:session});if(path==='/api/sessions')return route.fulfill({json:{sessions:[],timeZone:'Europe/Moscow'}});return route.fulfill({json:{session,rows:[]}});});
- await page.goto('/');await page.getByRole('button',{name:'Начать сканирование'}).click();
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();await page.getByRole('button',{name:'Начать сканирование'}).click();
  await page.getByRole('button',{name:'Камера',exact:true}).click();
  await expect(page.getByRole('dialog')).toContainText('Нет доступа к камере');
  const chooser=page.waitForEvent('filechooser');
@@ -108,7 +108,7 @@ test('inside Telegram the Excel goes through the native downloader or to the cha
   if(url.pathname==='/api/sessions')return route.fulfill({json:{timeZone:'Europe/Moscow',sessions:[session]}});
   return route.fulfill({json:{session,rows:[{id:'lens-1',model:'ABX42',power:-2.5,serial:'001234 007',scanned_at:'2026-11-18T22:30:00Z'}]}});
  });
- await page.goto('/');await page.getByRole('button',{name:/Сессия от/}).click();
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();await page.getByRole('button',{name:/Сессия от/}).click();
  await page.getByRole('button',{name:'Завершить и скачать Excel'}).click();
  await expect(page.getByRole('status')).toContainText('Telegram скачивает файл');
  const requested=await page.evaluate(()=>window.__download);
@@ -141,7 +141,7 @@ const MISFRAMED_SCAN={
  crops:{},raw:'',method:'misframed',misframed:true,
 };
 async function openFreshSession(page){
- await page.goto('/');
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();
  await page.getByRole('button',{name:'Начать сканирование'}).click();
 }
 test('barcode-filled fields show source captions',async({page})=>{
@@ -190,7 +190,7 @@ test('next box button opens the in-app camera',async({page})=>{
 });
 test('configuration failure is visible and does not pretend to save',async({page})=>{
  await page.route('**/api/**',route=>route.fulfill({status:503,json:{error:'Supabase ещё не настроен'}}));
- await page.goto('/');await expect(page.getByRole('alert')).toContainText('Supabase ещё не настроен');
+ await page.goto('/');await page.getByRole('button',{name:'Линзы'}).click();await expect(page.getByRole('alert')).toContainText('Supabase ещё не настроен');
  await page.getByRole('button',{name:'Начать сканирование'}).click();
  await expect(page.getByRole('heading',{name:'Каждая линза на учёте.'})).toBeVisible();
 });

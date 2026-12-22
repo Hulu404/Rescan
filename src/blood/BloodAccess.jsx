@@ -4,14 +4,15 @@ import { BloodSection } from './BloodSection.jsx';
 const OFFLINE = 'Нет связи с сервером. Проверьте интернет и нажмите «Повторить».';
 
 /**
- * Asks the server whether this employee may use the blood section. Sends only the Telegram
- * signature; patient data never goes to the server. The section stays mounted after the first
- * success, so a new check on re-entry keeps what was already entered.
- * @param {{active:boolean, initData:string}} props
+ * Asks the server whether this employee may use the blood section, then shows it. Sends only the
+ * Telegram signature; patient data never goes to the server. Leaving the section unmounts it, so
+ * nothing of the current patient survives; with data on screen the employee confirms first.
+ * @param {{initData:string, onExit:()=>void}} props
  */
-export function BloodAccess({ active, initData }) {
+export function BloodAccess({ initData, onExit }) {
   const [check, setCheck] = useState({ status: 'idle', message: '' });
-  const [zone, setZone] = useState('');
+  const [hasData, setHasData] = useState(false);
+  const [confirmingExit, setConfirmingExit] = useState(false);
   const generation = useRef(0);
 
   async function verify() {
@@ -29,18 +30,28 @@ export function BloodAccess({ active, initData }) {
       next = { status: 'failed', message: OFFLINE };
     }
     if (current !== generation.current) return;
-    if (next.timeZone) setZone(next.timeZone);
     setCheck(next);
   }
 
-  useEffect(() => {
-    if (active) verify();
-    else generation.current += 1;
-  }, [active]);
+  useEffect(() => { verify(); return () => { generation.current += 1; }; }, []);
 
-  const granted = check.status === 'granted';
+  function leave() {
+    if (hasData) setConfirmingExit(true);
+    else onExit();
+  }
+
   return (
-    <div hidden={!active}>
+    <div className="blood-page">
+      <button type="button" className="back-to-fork" onClick={leave}>← К выбору раздела</button>
+      {confirmingExit && (
+        <div className="alert error leave-confirm" role="alert">
+          <p>Данные пациента будут стёрты.</p>
+          <div className="leave-confirm-actions">
+            <button type="button" onClick={onExit}>Стереть и выйти</button>
+            <button type="button" className="secondary" onClick={() => setConfirmingExit(false)}>Остаться</button>
+          </div>
+        </div>
+      )}
       {check.status === 'checking' && <p className="blood-access muted" role="status">Проверяем доступ…</p>}
       {(check.status === 'denied' || check.status === 'failed') && (
         <div className="alert error" role="alert">
@@ -48,7 +59,7 @@ export function BloodAccess({ active, initData }) {
           {check.status === 'failed' && <button type="button" onClick={verify}>Повторить</button>}
         </div>
       )}
-      {zone && <div hidden={!granted}><BloodSection zone={zone} /></div>}
+      {check.status === 'granted' && <BloodSection zone={check.timeZone} onDataChange={setHasData} />}
     </div>
   );
 }

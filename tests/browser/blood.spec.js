@@ -20,13 +20,14 @@ test('card photo to a filled form and a PDF, with nothing sent to the server', a
   await expect(page.getByLabel('ФИО')).toHaveValue('Примерова Ольга Тестовна');
   await expect(page.getByLabel('Номер карты')).toHaveValue('20001234');
   await expect(page.getByLabel('Дата рождения')).toHaveValue('07.02.1961');
+  // Sex is not guessed from the patronymic: the employee picks it from the card.
+  await page.getByRole('button', { name: 'Женский' }).click();
   await page.getByRole('button', { name: 'Сформировать бланк' }).click();
   await expect(page.getByRole('alert')).toHaveText('Выберите процедуру');
   await page.getByRole('button', { name: 'Укол' }).click();
   await expect(page.getByText('Будут отмечены: гемостаз.')).toBeVisible();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
-  await expect(page.getByRole('alert')).toContainText('Сверьте выделенные поля');
-  await page.getByLabel('Выделенные поля сверены с картой').check();
+  // The only doubtful field was the sex; once the employee picked it, nothing is left to confirm.
+  await expect(page.getByLabel('Выделенные поля сверены с картой')).toHaveCount(0);
   await page.getByRole('button', { name: 'Сформировать бланк' }).click();
   await expect(page.getByRole('img', { name: 'Заполненный бланк анализов' })).toContainText('Примерова Ольга Тестовна');
   const download = page.waitForEvent('download');
@@ -55,10 +56,7 @@ async function stubApp(page, access, text = TEXT) {
   await page.route('**/tesseract__js.js*', route => route.fulfill({ contentType: 'application/javascript', body }));
   await page.route('**/api/**', route => route.fulfill({ json: { sessions: [], timeZone: 'Europe/Moscow' } }));
   await page.route('**/api/access', access);
-  // The lens home asks for its sessions when the app opens, before the employee picks a section.
-  const startup = page.waitForResponse(response => new URL(response.url()).pathname === '/api/sessions');
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await startup;
 }
 const galleryInput = page => page.getByLabel('Фото листа из галереи');
 
@@ -95,29 +93,30 @@ test('a network failure offers a retry, and the section opens only after it succ
   expect(calls).toBe(2);
 });
 
-test('checking access again keeps the data already entered', async ({ page }) => {
+test('staying in the section keeps the data and does not check access again', async ({ page }) => {
   let calls = 0;
   await stubApp(page, route => { calls++; return route.fulfill({ json: { timeZone: 'Europe/Moscow' } }); });
   await page.getByRole('button', { name: 'Кровь' }).click();
   await galleryInput(page).setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
   await page.getByRole('textbox', { name: 'ФИО' }).fill('Примерова Ольга Тестовна-Вторая');
   await page.getByRole('button', { name: 'Укол' }).click();
-  await page.getByRole('button', { name: 'Линзы' }).click();
-  await page.getByRole('button', { name: 'Кровь' }).click();
+  await page.getByRole('button', { name: 'К выбору раздела' }).click();
+  await page.getByRole('button', { name: 'Остаться' }).click();
   await expect(page.getByRole('textbox', { name: 'ФИО' })).toHaveValue('Примерова Ольга Тестовна-Вторая');
   await expect(page.getByRole('button', { name: 'Укол' })).toHaveAttribute('aria-pressed', 'true');
-  expect(calls).toBe(2);
+  expect(calls).toBe(1);
 });
 
-test('on the way to the PDF only the bodiless access request reaches the server, and no request carries patient data', async ({ page }) => {
-  await stubApp(page, route => route.fulfill({ json: { timeZone: 'Europe/Moscow' } }));
+test('from opening the mini app to the PDF only the bodiless access request reaches the server, and no request carries patient data', async ({ page }) => {
+  // Recorded from the moment the mini app opens: the fork asks the server for nothing.
   const requests = [];
   page.on('request', request => requests.push({ method: request.method(), url: request.url(), body: request.postData() ?? '', headers: JSON.stringify(request.headers()) }));
+  await stubApp(page, route => route.fulfill({ json: { timeZone: 'Europe/Moscow' } }));
   await page.getByRole('button', { name: 'Кровь' }).click();
   await galleryInput(page).setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
   await expect(page.getByRole('textbox', { name: 'ФИО' })).toHaveValue('Примерова Ольга Тестовна');
+  await page.getByRole('button', { name: 'Женский' }).click();
   await page.getByRole('button', { name: 'Лазерная операция' }).click();
-  await page.getByLabel('Выделенные поля сверены с картой').check();
   await page.getByRole('button', { name: 'Сформировать бланк' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Скачать PDF' }).click();
