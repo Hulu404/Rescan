@@ -43,3 +43,89 @@ test('an unreadable page leaves the fields empty for manual entry', async ({ pag
   await expect(page.getByLabel('ФИО')).toHaveValue('');
   await expect(page.getByText('Не прочитано — введите вручную').first()).toBeVisible();
 });
+
+// Employee check before the section (owner, 22.12): GET /api/access, nothing else goes to the server.
+const DENIED = 'Нет доступа. Обратитесь к администратору клиники';
+const dateIn = timeZone => new Intl.DateTimeFormat('ru-RU', { timeZone, day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+// A zone whose date today differs from Moscow, so the test shows which zone the form date came from.
+const farZone = () => ['Pacific/Kiritimati', 'Pacific/Pago_Pago'].find(zone => dateIn(zone) !== dateIn('Europe/Moscow'));
+
+async function stubApp(page, access, text = TEXT) {
+  const body = `export async function createWorker(){return {setParameters:async()=>{},recognize:async()=>({data:{text:${JSON.stringify(text)},blocks:[]}}),terminate:async()=>{}}} export default {createWorker};`;
+  await page.route('**/tesseract__js.js*', route => route.fulfill({ contentType: 'application/javascript', body }));
+  await page.route('**/api/**', route => route.fulfill({ json: { sessions: [], timeZone: 'Europe/Moscow' } }));
+  await page.route('**/api/access', access);
+  // The lens home asks for its sessions when the app opens, before the employee picks a section.
+  const startup = page.waitForResponse(response => new URL(response.url()).pathname === '/api/sessions');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await startup;
+}
+const galleryInput = page => page.getByLabel('Фото листа из галереи');
+
+test('the section opens after the server confirms access and dates the form in its time zone', async ({ page }) => {
+  const zone = farZone();
+  let release;
+  const answered = new Promise(resolve => { release = resolve; });
+  await stubApp(page, async route => { await answered; await route.fulfill({ json: { timeZone: zone } }); });
+  await page.getByRole('button', { name: 'Кровь' }).click();
+  await expect(page.getByText('Проверяем доступ…')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Камера' })).toHaveCount(0);
+  release();
+  await galleryInput(page).setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
+  await expect(page.getByText(`Дата забора: ${dateIn(zone)}, сегодня.`)).toBeVisible();
+});
+
+test('an employee outside the list sees the server text and cannot shoot', async ({ page }) => {
+  await stubApp(page, route => route.fulfill({ status: 401, json: { error: DENIED } }));
+  await page.getByRole('button', { name: 'Кровь' }).click();
+  await expect(page.getByRole('alert')).toHaveText(DENIED);
+  await expect(page.getByRole('button', { name: 'Камера' })).toHaveCount(0);
+  await expect(galleryInput(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
+});
+
+test('a network failure offers a retry, and the section opens only after it succeeds', async ({ page }) => {
+  let calls = 0;
+  await stubApp(page, route => (++calls === 1 ? route.abort('failed') : route.fulfill({ json: { timeZone: 'Europe/Moscow' } })));
+  await page.getByRole('button', { name: 'Кровь' }).click();
+  await expect(page.getByRole('alert')).toContainText('Нет связи с сервером');
+  await expect(page.getByRole('button', { name: 'Камера' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Повторить' }).click();
+  await expect(page.getByRole('button', { name: 'Камера' })).toBeVisible();
+  expect(calls).toBe(2);
+});
+
+test('checking access again keeps the data already entered', async ({ page }) => {
+  let calls = 0;
+  await stubApp(page, route => { calls++; return route.fulfill({ json: { timeZone: 'Europe/Moscow' } }); });
+  await page.getByRole('button', { name: 'Кровь' }).click();
+  await galleryInput(page).setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
+  await page.getByRole('textbox', { name: 'ФИО' }).fill('Примерова Ольга Тестовна-Вторая');
+  await page.getByRole('button', { name: 'Укол' }).click();
+  await page.getByRole('button', { name: 'Линзы' }).click();
+  await page.getByRole('button', { name: 'Кровь' }).click();
+  await expect(page.getByRole('textbox', { name: 'ФИО' })).toHaveValue('Примерова Ольга Тестовна-Вторая');
+  await expect(page.getByRole('button', { name: 'Укол' })).toHaveAttribute('aria-pressed', 'true');
+  expect(calls).toBe(2);
+});
+
+test('on the way to the PDF only the bodiless access request reaches the server, and no request carries patient data', async ({ page }) => {
+  await stubApp(page, route => route.fulfill({ json: { timeZone: 'Europe/Moscow' } }));
+  const requests = [];
+  page.on('request', request => requests.push({ method: request.method(), url: request.url(), body: request.postData() ?? '', headers: JSON.stringify(request.headers()) }));
+  await page.getByRole('button', { name: 'Кровь' }).click();
+  await galleryInput(page).setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
+  await expect(page.getByRole('textbox', { name: 'ФИО' })).toHaveValue('Примерова Ольга Тестовна');
+  await page.getByRole('button', { name: 'Лазерная операция' }).click();
+  await page.getByLabel('Выделенные поля сверены с картой').check();
+  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Скачать PDF' }).click();
+  await download;
+  const api = requests.filter(request => new URL(request.url).pathname.startsWith('/api/'));
+  expect(api.map(({ method, url, body }) => [method, new URL(url).pathname, body])).toEqual([['GET', '/api/access', '']]);
+  for (const secret of ['Примерова', 'Ольга', 'Тестовна', '20001234', '07.02.1961', '1961']) {
+    const leaks = requests.filter(request => [decodeURIComponent(request.url), request.body, request.headers].some(part => part.includes(secret)));
+    expect(leaks.map(request => request.url), secret).toEqual([]);
+  }
+});
