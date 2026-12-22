@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createWorker } from 'tesseract.js';
+import { createCardWorker } from './cardWorker.js';
 import { BLOCKS, PROCEDURES, formProblem } from '../../shared/blood.js';
 import { layoutBloodForm } from '../../shared/bloodForm.js';
 import { clinicDate } from '../../shared/label.js';
@@ -68,7 +68,7 @@ export function BloodSection({ zone, onDataChange }) {
   }
 
   function getWorker() {
-    worker.current ??= createWorker('rus', 1, { logger: event => { if (event.status === 'recognizing text') setProgress(Math.round(event.progress * 100)); } })
+    worker.current ??= createCardWorker(event => { if (event.status === 'recognizing text') setProgress(Math.round(event.progress * 100)); })
       .catch(cause => { worker.current = null; throw cause; });
     return worker.current;
   }
