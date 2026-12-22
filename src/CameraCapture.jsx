@@ -6,6 +6,9 @@ import { MODE_HINTS, ModeSwitch } from './ShootingMode.jsx';
 // gallery instead (bugs.telegram.org/c/44936), so the live stream is the reliable way to shoot.
 // Ask for a large frame: the label is a small part of it and OCR needs pixels.
 const CONSTRAINTS = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } };
+// A whole A4 page has small print: ask for everything the camera can give.
+const PAGE_CONSTRAINTS = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } };
+const PAGE_HINT = 'Лист целиком в рамке, без тени и наклона';
 const JPEG_QUALITY = 0.92;
 
 export function canUseLiveCamera() {
@@ -21,9 +24,10 @@ function cameraError(error) {
 /**
  * Full-screen camera with a framing guide and a shutter button.
  * Only the area inside the guide is photographed; the rest of the view is never captured.
- * @param {{mode:'box'|'sticker', onModeChange:(mode:string)=>void, onCapture:(file:File)=>void, onCancel:()=>void, onGallery:()=>void}} props
+ * page: photograph a whole A4 sheet; the shooting mode does not apply.
+ * @param {{page?:boolean, mode?:'box'|'sticker', onModeChange?:(mode:string)=>void, onCapture:(file:File)=>void, onCancel:()=>void, onGallery:()=>void}} props
  */
-export function CameraCapture({ mode, onModeChange, onCapture, onCancel, onGallery }) {
+export function CameraCapture({ page = false, mode, onModeChange, onCapture, onCancel, onGallery }) {
   const video = useRef(null);
   const guide = useRef(null);
   const stream = useRef(null);
@@ -35,7 +39,7 @@ export function CameraCapture({ mode, onModeChange, onCapture, onCancel, onGalle
 
   useEffect(() => {
     let cancelled = false;
-    navigator.mediaDevices.getUserMedia(CONSTRAINTS).then(media => {
+    navigator.mediaDevices.getUserMedia(page ? PAGE_CONSTRAINTS : CONSTRAINTS).then(media => {
       if (cancelled) { media.getTracks().forEach(track => track.stop()); return; }
       stream.current = media;
       video.current.srcObject = media;
@@ -80,11 +84,11 @@ export function CameraCapture({ mode, onModeChange, onCapture, onCancel, onGalle
   }
 
   return (
-    <div className="camera" role="dialog" aria-modal="true" aria-label="Съёмка этикетки">
+    <div className="camera" role="dialog" aria-modal="true" aria-label={page ? 'Съёмка листа' : 'Съёмка этикетки'}>
       <video ref={video} className="camera-video" playsInline muted autoPlay />
-      {!error && <div ref={guide} className="camera-guide" aria-hidden="true" />}
-      {!error && <ModeSwitch mode={mode} onChange={onModeChange} className="camera-mode" />}
-      <p className="camera-hint">{error || shootError || (ready ? MODE_HINTS[mode] : 'Включаем камеру…')}</p>
+      {!error && <div ref={guide} className={`camera-guide${page ? ' camera-guide-page' : ''}`} aria-hidden="true" />}
+      {!error && !page && <ModeSwitch mode={mode} onChange={onModeChange} className="camera-mode" />}
+      <p className="camera-hint">{error || shootError || (ready ? (page ? PAGE_HINT : MODE_HINTS[mode]) : 'Включаем камеру…')}</p>
       <div className="camera-actions">
         <button type="button" className="camera-cancel" onClick={onCancel}>Отмена</button>
         {error

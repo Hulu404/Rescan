@@ -1,0 +1,187 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createWorker } from 'tesseract.js';
+import { BLOCKS, PROCEDURES, formProblem } from '../../shared/blood.js';
+import { layoutBloodForm } from '../../shared/bloodForm.js';
+import { clinicDate } from '../../shared/label.js';
+import { CameraCapture, canUseLiveCamera } from '../CameraCapture.jsx';
+import { needsConfirmation } from '../LabelFields.jsx';
+import { FormPreview } from './FormPreview.jsx';
+import { createBloodPdf } from './pdf.js';
+import { recognizeCard } from './recognizeCard.js';
+
+const EMPTY = { cardNumber: '', fullName: '', birthDate: '', sex: '', cardDate: '' };
+const TEXT_FIELDS = [
+  { key: 'cardNumber', label: 'Номер карты', maxLength: 20, inputMode: 'numeric' },
+  { key: 'fullName', label: 'ФИО', maxLength: 120 },
+  { key: 'birthDate', label: 'Дата рождения', maxLength: 10, inputMode: 'decimal', placeholder: 'ДД.ММ.ГГГГ' },
+];
+const PHOTO_TYPES = /^image\/(jpeg|png|webp|bmp)$/;
+const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Photo of the card's first page → checked fields → procedure → filled laboratory form.
+ * Prototype: nothing is saved, neither on the server nor on the device.
+ * @param {{zone:string}} props
+ */
+export function BloodSection({ zone }) {
+  const [photo, setPhoto] = useState('');
+  const [fields, setFields] = useState(EMPTY);
+  const [review, setReview] = useState({});
+  const [crops, setCrops] = useState({});
+  const [procedure, setProcedure] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const worker = useRef(null);
+  const gallery = useRef(null);
+  const nativeCamera = useRef(null);
+  const items = useMemo(() => form && layoutBloodForm(form.patient, form.procedure, form.sampleDate), [form]);
+  const reading = progress !== null;
+  // The card date is shown for reference only and does not go to the form, so it needs no confirmation.
+  const { cardDate: _reference, ...formReview } = review;
+  const mustConfirm = needsConfirmation(formReview);
+
+  useEffect(() => () => { worker.current?.then(ready => ready.terminate()).catch(() => {}); }, []);
+  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo); }, [photo]);
+
+  function reset() {
+    setPhoto(''); setFields(EMPTY); setReview({}); setCrops({}); setProcedure(''); setConfirmed(false); setError(''); setForm(null);
+  }
+
+  function getWorker() {
+    worker.current ??= createWorker('rus', 1, { logger: event => { if (event.status === 'recognizing text') setProgress(Math.round(event.progress * 100)); } })
+      .catch(cause => { worker.current = null; throw cause; });
+    return worker.current;
+  }
+
+  async function scan(file) {
+    if (!file) return;
+    if (!PHOTO_TYPES.test(file.type)) { setError('Выберите фотографию JPEG, PNG или WebP.'); return; }
+    if (file.size > MAX_PHOTO_BYTES) { setError('Фотография должна быть меньше 20 МБ'); return; }
+    reset();
+    setPhoto(URL.createObjectURL(file));
+    setProgress(0);
+    try {
+      const result = await recognizeCard(file, await getWorker());
+      setFields(result.fields); setReview(result.review); setCrops(result.crops);
+    } catch (cause) {
+      console.error('Card OCR failed', cause);
+      setError('Не удалось распознать лист. Заполните поля вручную или сделайте новый снимок.');
+    } finally {
+      setProgress(null);
+    }
+  }
+
+  function change(key, value) { setFields(old => ({ ...old, [key]: value })); }
+
+  function makeForm(event) {
+    event.preventDefault();
+    const problem = formProblem(fields, procedure) || (mustConfirm && !confirmed ? 'Сверьте выделенные поля с картой и отметьте подтверждение' : '');
+    setError(problem);
+    if (problem) return;
+    const patient = { ...fields, cardNumber: fields.cardNumber.trim(), fullName: fields.fullName.trim(), birthDate: fields.birthDate.trim() };
+    setForm({ patient, procedure, sampleDate: clinicDate(new Date(), zone) });
+  }
+
+  async function savePdf(share) {
+    setSaving(true); setError('');
+    try {
+      const file = new File([await createBloodPdf(items)], `blank-${form.patient.cardNumber.replace(/[^\dA-Za-zА-Яа-я-]/g, '')}.pdf`, { type: 'application/pdf' });
+      if (share) {
+        if (!navigator.canShare?.({ files: [file] })) throw new Error('Это устройство не умеет передавать PDF. Нажмите «Скачать PDF».');
+        await navigator.share({ files: [file] });
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url; link.download = file.name;
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (cause) {
+      if (cause.name === 'AbortError') return;
+      console.error('Blood form PDF failed', cause);
+      setError(cause.message || 'Не удалось создать PDF');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const camera = cameraOpen && <CameraCapture page onCapture={file => { setCameraOpen(false); scan(file); }} onCancel={() => setCameraOpen(false)} onGallery={() => { setCameraOpen(false); gallery.current.click(); }} />;
+
+  if (form) return (
+    <section className="card blood">
+      <div className="section-heading"><h2>Бланк готов</h2><span className="muted">{PROCEDURES[form.procedure].name}</span></div>
+      {error && <div className="alert error" role="alert">{error}</div>}
+      <FormPreview items={items} />
+      <div className="capture-actions">
+        <button type="button" className="primary" disabled={saving} onClick={() => savePdf(false)}>{saving ? 'Готовим PDF…' : 'Скачать PDF'}</button>
+        {navigator.canShare && <button type="button" className="secondary" disabled={saving} onClick={() => savePdf(true)}>Поделиться / печать</button>}
+      </div>
+      <div className="capture-actions">
+        <button type="button" className="text-button" onClick={() => setForm(null)}>Исправить данные</button>
+        <button type="button" className="text-button" onClick={reset}>Следующий пациент</button>
+      </div>
+    </section>
+  );
+
+  return (
+    <section className="card blood">
+      <div className="section-heading"><h2>Первый лист карты</h2><span className="muted">Прототип</span></div>
+      {error && <div className="alert error" role="alert">{error}</div>}
+      <input ref={nativeCamera} type="file" accept="image/*" capture="environment" hidden aria-label="Снять лист" onChange={e => { scan(e.target.files[0]); e.target.value = ''; }} />
+      <input ref={gallery} type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Фото листа из галереи" onChange={e => { scan(e.target.files[0]); e.target.value = ''; }} />
+      {photo
+        ? <div className="photo"><img src={photo} alt="Снимок первого листа карты" />{reading && <div className="ocr-progress" role="status">Читаем лист… {progress}%</div>}</div>
+        : <div className="capture-empty"><h3>Снимите первый лист карты</h3><p>Лист целиком, ровно и без тени.<br />Фото не отправляется и не сохраняется.</p></div>}
+      <div className="capture-actions">
+        <button type="button" className="primary" disabled={reading} onClick={() => (canUseLiveCamera() ? setCameraOpen(true) : nativeCamera.current.click())}>Камера</button>
+        <button type="button" className="secondary" disabled={reading} onClick={() => gallery.current.click()}>Из галереи</button>
+      </div>
+      {photo && !reading && (
+        <form onSubmit={makeForm} noValidate>
+          <div className="form-title"><h3>Проверьте данные</h3></div>
+          {TEXT_FIELDS.map(({ key, label, ...input }) => (
+            <Field key={key} id={`blood-${key}`} label={label} info={review[key]} crop={crops[key]} value={fields[key]} onPick={value => change(key, value)}>
+              <input id={`blood-${key}`} type="text" autoComplete="off" spellCheck="false" {...input} value={fields[key]} onChange={e => change(key, e.target.value)} />
+            </Field>
+          ))}
+          <Field id="blood-sex" label="Пол" info={review.sex} value={fields.sex}>
+            <Choice label="Пол" options={{ М: 'Мужской', Ж: 'Женский' }} value={fields.sex} onChange={value => change('sex', value)} />
+          </Field>
+          <p className="hint">Карта заполнена: {fields.cardDate || 'дата не прочитана'}. В бланк эта дата не идёт. Дата забора: {clinicDate(new Date(), zone)}, сегодня.</p>
+          <div className="field"><div className="field-header"><span className="blood-label">Процедура</span></div>
+            <Choice label="Процедура" options={Object.fromEntries(Object.entries(PROCEDURES).map(([key, { name }]) => [key, name]))} value={procedure} onChange={setProcedure} />
+            {procedure && <p className="hint">Будут отмечены: {PROCEDURES[procedure].blocks.map(block => BLOCKS[block].toLowerCase()).join(', ')}.</p>}
+          </div>
+          {mustConfirm && <label className="confirm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />Выделенные поля сверены с картой</label>}
+          <button type="submit" className="primary full">Сформировать бланк</button>
+        </form>
+      )}
+      {camera}
+    </section>
+  );
+}
+
+function Field({ id, label, info, crop, value, onPick, children }) {
+  const others = (info?.candidates ?? []).filter(item => item !== value);
+  return (
+    <div className={`field${info?.needsCheck ? ' field-flagged' : ''}`}>
+      <div className="field-header">{id === 'blood-sex' ? <span className="blood-label">{label}</span> : <label htmlFor={id}>{label}</label>}</div>
+      {children}
+      {crop && <img className="field-crop" src={crop} alt={`Фрагмент снимка: ${label}`} />}
+      {info?.note && <p className="field-note">{info.note}</p>}
+      {onPick && others.length > 0 && <div className="field-options" role="group" aria-label={`Другие варианты: ${label}`}>{others.map(item => <button type="button" key={item} onClick={() => onPick(item)}>{item}</button>)}</div>}
+    </div>
+  );
+}
+
+function Choice({ label, options, value, onChange }) {
+  return (
+    <div className="mode-switch" role="group" aria-label={label}>
+      {Object.entries(options).map(([key, name]) => <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>)}
+    </div>
+  );
+}

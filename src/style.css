@@ -21,3 +21,11 @@
 .camera-mode button{color:#fff}
 .camera-mode button[aria-pressed="true"]{background:#fff;color:#071a22}
 .banner-action{display:block;margin-top:10px}
+.camera-guide-page{left:50%;right:auto;top:calc(50% - 60px);width:min(92%,calc((100vh - 200px)/1.414));aspect-ratio:1/1.414;transform:translate(-50%,-50%)}
+.section-switch{max-width:320px;margin:0 0 24px}
+.blood{max-width:720px}
+.blood .field{margin-top:17px}
+.blood .field-crop{margin-top:6px}
+.blood-label{font-size:12px;font-weight:700}
+.blood .mode-switch{margin-top:6px}
+.blood-form{display:block;width:100%;background:#fff;border:1px solid #dfe7e9;border-radius:8px;font-family:'Tinos','Times New Roman',Times,serif}

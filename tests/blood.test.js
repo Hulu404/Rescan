@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { formProblem, parseCardText, settleCard, settleSex, sexFromName, validDate, voteField } from '../shared/blood.js';
+import { layoutBloodForm } from '../shared/bloodForm.js';
+
+// Invented patient.
+const PAGE = `В АМБУЛАТОРНЫХ УСЛОВИЯХ № 20001234
+Дата заполнения медицинской карты: число 05 › есяП 03. год 2026
+Фамилия, имя, отчество (при наличии) пациейта_ Примерова Ольга Тестовна
+Дата рождения: _ (07.02.1961 —) Пол: муж. — 1, жен. — 2 Гражданство: неизвестно
+Документ, удостоверяющий личность: Паспорт РФ серия 00 00 № 123456
+фамилия, имя, отчество (при наличии), номер контактного телефона`;
+const NOW = new Date(2026, 11, 22);
+const patient = { cardNumber: '20001234', fullName: 'Примерова Ольга Тестовна', birthDate: '07.02.1961', sex: 'Ж' };
+
+test('reads the card fields from noisy OCR text', () => {
+  assert.deepEqual(parseCardText(PAGE, NOW), { cardNumber: '20001234', fullName: 'Примерова Ольга Тестовна', birthDate: '07.02.1961', cardDate: '05.03.2026' });
+});
+test('does not take digits of a misread number sign, or the passport number', () => {
+  for (const line of ['УСЛОВИЯХ 1620001234', 'УСЛОВИЯХ №6 20001234', 'УСЛОВИЯХ\nПаспорт РФ № 123456']) assert.equal(parseCardText(line, NOW).cardNumber, '', line);
+});
+test('impossible and future dates are empty', () => {
+  assert.equal(validDate('31.02.1961', NOW), '');
+  assert.equal(validDate('01.01.2027', NOW), '');
+  assert.equal(validDate('7.2.1961', NOW), '07.02.1961');
+});
+test('compound and Turkic names', () => {
+  assert.equal(parseCardText('отчество пациента Римская-Корсакова Анна Ильинична _', NOW).fullName, 'Римская-Корсакова Анна Ильинична');
+  assert.equal(parseCardText('отчество пациента Примеров Али Тест оглы', NOW).fullName, 'Примеров Али Тест оглы');
+  assert.equal(sexFromName('Римская-Корсакова Анна Ильинична'), 'Ж');
+  assert.equal(sexFromName('Примеров Пётр Кузьмич'), 'М');
+  assert.equal(sexFromName('Абрамович Анна'), '');
+});
+test('two readings must agree; a tie is left empty with options', () => {
+  assert.deepEqual(voteField(['а', 'а']), { value: 'а', needsCheck: false, note: '', candidates: ['а'] });
+  assert.equal(voteField(['а', '']).needsCheck, true);
+  const tie = voteField(['а', 'б', '']);
+  assert.equal(tie.value, '');
+  assert.deepEqual(tie.candidates, ['а', 'б']);
+});
+test('a name that lost its surname does not outvote the full one', () => {
+  const card = settleCard([{ fullName: 'Ольга Тестовна' }, { fullName: patient.fullName }], '');
+  assert.equal(card.fields.fullName, patient.fullName);
+  assert.equal(card.review.fullName.needsCheck, true);
+  assert.equal(settleCard([{ fullName: 'Ольга Тестовна' }, { fullName: 'Ольга Тестовна' }], '').review.fullName.needsCheck, true);
+});
+test('a card date with a lost digit is empty', () => assert.equal(parseCardText('число 1 месяц 11 год 2026', NOW).cardDate, ''));
+test('sex: underline and patronymic must not contradict', () => {
+  assert.equal(settleSex('Ж', patient.fullName).needsCheck, false);
+  assert.equal(settleSex('М', patient.fullName).value, '');
+  assert.equal(settleSex('', patient.fullName).needsCheck, true);
+  assert.equal(settleCard([parseCardText(PAGE, NOW), parseCardText(PAGE, NOW)], 'Ж').fields.sex, 'Ж');
+});
+test('the form is not made without required data', () => {
+  assert.equal(formProblem(patient, 'laser', NOW), '');
+  assert.match(formProblem(patient, '', NOW), /процедуру/);
+  assert.match(formProblem({ ...patient, birthDate: '31.02.1961' }, 'laser', NOW), /рождения/);
+  assert.match(formProblem({ ...patient, sex: '' }, 'laser', NOW), /пол/);
+});
+
+// Every cross is two lines: one cross by the block title and one in each checkbox.
+const crossed = (procedure, x, from, to) => layoutBloodForm(patient, procedure, '22.12.2026')
+  .filter(item => item.role === 'mark' && item.type === 'line' && item.x1 > x - 7 && item.x1 < x && item.y1 >= from && item.y1 < to).length / 2;
+const counts = procedure => ({ hematology: crossed(procedure, 20, 0, 148), biochemistry: crossed(procedure, 74, 0, 148), hemostasis: crossed(procedure, 135, 0, 93), serology: crossed(procedure, 135, 93, 148) });
+test('each procedure marks its own tests', () => {
+  assert.deepEqual(counts('laser'), { hematology: 0, biochemistry: 0, hemostasis: 0, serology: 5 });
+  assert.deepEqual(counts('injection'), { hematology: 0, biochemistry: 0, hemostasis: 4, serology: 0 });
+  assert.deepEqual(counts('cataract'), { hematology: 4, biochemistry: 10, hemostasis: 4, serology: 5 });
+});
+test('patient data and the sampling date are on the form', () => {
+  const values = layoutBloodForm(patient, 'laser', '22.12.2026').filter(item => item.role === 'value').map(item => item.value);
+  assert.deepEqual(values, [patient.fullName, patient.cardNumber, patient.birthDate, '22.12.2026']);
+});
