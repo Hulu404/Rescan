@@ -128,3 +128,56 @@ test('from opening the mini app to the PDF only the bodiless access request reac
     expect(leaks.map(request => request.url), secret).toEqual([]);
   }
 });
+
+// Telegram's WebView ignores blob links: there the PDF goes through the one-time link or the bot (owner's decision 2026-12-23).
+async function openBloodInTelegram(page, version) {
+  const app = `window.__downloads=[];window.Telegram={WebApp:{initData:"query_id=1&hash=x",ready(){},expand(){},isVersionAtLeast:v=>Number(v)<=${version},downloadFile(params,callback){window.__downloads.push(params);callback&&callback(true);},HapticFeedback:{notificationOccurred(){}},enableClosingConfirmation(){},disableClosingConfirmation(){}}};`;
+  await page.route('**/telegram-web-app.js', route => route.fulfill({ contentType: 'application/javascript', body: app }));
+  const uploads = [];
+  await stubApp(page, route => route.fulfill({ json: { timeZone: 'Europe/Moscow' } }));
+  await page.route('**/api/blood/**', route => {
+    const request = route.request();
+    uploads.push({ path: new URL(request.url()).pathname, type: request.headers()['content-type'], name: request.headers()['x-file-name'] ?? '', pdf: (request.postDataBuffer() ?? Buffer.alloc(0)).subarray(0, 5).toString('latin1') });
+    return route.fulfill({ json: request.url().endsWith('/pdf-link') ? { path: '/api/blood/pdf/TOKEN', fileName: 'blank-2026-12-23-1405.pdf' } : { ok: true } });
+  });
+  await page.getByRole('button', { name: 'Кровь' }).click();
+  await galleryInput(page).setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
+  await expect(page.getByRole('textbox', { name: 'ФИО' })).toHaveValue('Примерова Ольга Тестовна');
+  await page.getByRole('button', { name: 'Женский' }).click();
+  await page.getByRole('button', { name: 'Укол' }).click();
+  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  return uploads;
+}
+
+test('inside Telegram 8.0+ the PDF goes to the native downloader through a one-time link, or to the chat', async ({ page }) => {
+  const uploads = await openBloodInTelegram(page, 8);
+  await expect(page.getByText('удаляется не позже чем через 5 минут')).toBeVisible();
+  await page.getByRole('button', { name: 'Скачать PDF' }).click();
+  await expect(page.getByRole('status')).toContainText('Telegram скачивает бланк');
+  expect(await page.evaluate(() => window.__downloads)).toEqual([{ url: `${new URL(page.url()).origin}/api/blood/pdf/TOKEN`, file_name: 'blank-2026-12-23-1405.pdf' }]);
+  await page.getByRole('button', { name: 'Отправить в чат' }).click();
+  await expect(page.getByRole('status')).toHaveText('Бланк отправлен в чат с ботом.');
+  expect(uploads).toEqual([
+    { path: '/api/blood/pdf-link', type: 'application/pdf', name: '', pdf: '%PDF-' },
+    { path: '/api/blood/pdf-to-chat', type: 'application/pdf', name: 'blank-20001234.pdf', pdf: '%PDF-' },
+  ]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('in Telegram older than 8.0 only the chat is offered: a download button would do nothing there', async ({ page }) => {
+  const uploads = await openBloodInTelegram(page, 7);
+  await expect(page.getByRole('button', { name: 'Отправить в чат' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Скачать PDF' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Отправить в чат' }).click();
+  await expect(page.getByRole('status')).toHaveText('Бланк отправлен в чат с ботом.');
+  expect(uploads.map(upload => upload.path)).toEqual(['/api/blood/pdf-to-chat']);
+});
+
+test('a plain browser offers no chat and sends nothing: the PDF is a local download', async ({ page }) => {
+  await openBlood(page);
+  await page.getByRole('button', { name: 'Женский' }).click();
+  await page.getByRole('button', { name: 'Укол' }).click();
+  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  await expect(page.getByRole('button', { name: 'Отправить в чат' })).toHaveCount(0);
+  await expect(page.getByText('удаляется не позже')).toHaveCount(0);
+});
