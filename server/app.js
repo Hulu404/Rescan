@@ -5,6 +5,8 @@ import { validateTelegram, parseAllowedUsernames } from './auth.js';
 import { createExcel } from './excel.js';
 import { missingCustomerFields, readCustomer } from './customer.js';
 import { createDownloadToken, downloadKey, verifyDownloadToken } from './download.js';
+import { createPdfRelay, isPdf, PDF_MAX_BYTES } from './pdfRelay.js';
+import { CHAT_HINT, sendDocument } from './telegram.js';
 import { normalizeSerial, parsePower } from '../shared/label.js';
 export const app = express();
 const zone = process.env.CLINIC_TIMEZONE || 'Europe/Moscow';
@@ -45,6 +47,46 @@ function requireEmployee(req,res,next) {
 app.use('/api',(req,res,next) => { res.set('Cache-Control','no-store'); next(); });
 // The blood section only needs to know the employee may use it: no database, no patient data.
 app.get('/api/access',requireEmployee,(req,res)=>res.json({timeZone:zone}));
+// Blood form PDF out of the Telegram WebView, decided by the owner on 2026-12-23: the phone uploads
+// the finished PDF, the server keeps it only in memory (pdfRelay.js) or passes it straight to the bot.
+// Neither the PDF nor its name is logged, stored or put in the database. No database needed.
+const pdfRelay=createPdfRelay();
+const readPdf=express.raw({type:'application/pdf',limit:PDF_MAX_BYTES});
+// Name for Telegram's downloader: the URL and the name pass through Telegram, so no patient data in them.
+const neutralPdfName=(now=new Date())=>{
+ const part=type=>new Intl.DateTimeFormat('en-GB',{timeZone:zone,[type]:type==='year'?'numeric':'2-digit',...(type==='hour'?{hourCycle:'h23'}:{})}).format(now).padStart(2,'0');
+ return `blank-${part('year')}-${part('month')}-${part('day')}-${part('hour')}${part('minute')}.pdf`;
+};
+const chatPdfName=header=>{
+ let value='';
+ try{value=decodeURIComponent(header??'');}catch{}
+ return /^[\wА-Яа-яЁё-]{1,60}\.pdf$/.test(value)?value:neutralPdfName();
+};
+function pdfBody(req,res){
+ if(isPdf(req.body))return req.body;
+ res.status(400).json({error:'Это не PDF-файл'});
+ return null;
+}
+// Telegram fetches this itself, without the init-data header: the random token is the authorization.
+app.get('/api/blood/pdf/:token',(req,res)=>{
+ const file=pdfRelay.take(req.params.token,{count:req.method!=='HEAD'});
+ if(!file)return res.status(404).json({error:'Ссылка устарела. Нажмите «Скачать PDF» ещё раз'});
+ res.set({'Content-Type':'application/pdf','Content-Disposition':`attachment; filename="${file.fileName}"`,'X-Content-Type-Options':'nosniff','Access-Control-Allow-Origin':'https://web.telegram.org'}).send(file.buffer);
+});
+app.post('/api/blood/pdf-link',requireEmployee,readPdf,(req,res)=>{
+ const pdf=pdfBody(req,res);
+ if(!pdf)return;
+ const fileName=neutralPdfName();
+ res.json({path:`/api/blood/pdf/${pdfRelay.put(pdf,fileName,req.owner)}`,fileName});
+});
+app.post('/api/blood/pdf-to-chat',requireEmployee,readPdf,async(req,res)=>{
+ if(!/^\d+$/.test(req.owner))return res.status(400).json({error:'Отправка в чат доступна только при входе из Telegram'});
+ const pdf=pdfBody(req,res);
+ if(!pdf)return;
+ const sent=await sendDocument({chatId:req.owner,blob:new Blob([pdf],{type:'application/pdf'}),fileName:chatPdfName(req.get('X-File-Name')),caption:'Бланк анализов'});
+ if(!sent)return res.status(502).json({error:CHAT_HINT});
+ res.json({ok:true});
+});
 app.use('/api',(req,res,next) => {
  if (!db) return res.status(503).json({error:'Supabase ещё не настроен. Укажите серверные переменные окружения и примените миграцию.'});
  next();
@@ -107,15 +149,15 @@ app.post('/api/sessions/:id/excel-to-chat',async(req,res)=>{
  if(!requireCompleted(req,res))return;
  if(!/^\d+$/.test(req.owner))return res.status(400).json({error:'Отправка в чат доступна только при входе из Telegram'});
  const buffer=await createExcel(await getRows(req.scanSession.id),customer);
- const form=new FormData();
- form.append('chat_id',req.owner);
- form.append('caption',`ReScan · сессия № ${req.scanSession.id.slice(0,8)}`);
- form.append('document',new Blob([buffer],{type:XLSX_TYPE}),excelName(req.scanSession));
- const sent=await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendDocument`,{method:'POST',body:form}).then(r=>r.json()).catch(()=>({ok:false,description:'network'}));
- if(!sent.ok){console.error('sendDocument failed',sent.error_code,sent.description);return res.status(502).json({error:'Не удалось отправить файл в чат. Откройте чат с ботом, нажмите «Старт» и повторите'});}
+ const sent=await sendDocument({chatId:req.owner,blob:new Blob([buffer],{type:XLSX_TYPE}),fileName:excelName(req.scanSession),caption:`ReScan · сессия № ${req.scanSession.id.slice(0,8)}`});
+ if(!sent)return res.status(502).json({error:CHAT_HINT});
  res.json({ok:true});
 });
 app.use('/api',(req,res)=>res.status(404).json({error:'Неизвестный запрос'}));
 app.use(express.static('dist'));
 app.get('/{*path}',(req,res)=>res.sendFile('index.html',{root:'dist'}));
-app.use((err,req,res,next)=>{console.error(err.message);res.status(err.status||500).json({error:err.status ? err.message : 'Ошибка сервера. Повторите попытку.'});});
+app.use((err,req,res,next)=>{
+ if(err.type==='entity.too.large')return res.status(413).json({error:'Файл слишком большой'});
+ // The parser's message quotes the start of the body, which may be patient data: do not log it.
+ if(err.type==='entity.parse.failed')return res.status(400).json({error:'Некорректный запрос'});
+ console.error(err.message);res.status(err.status||500).json({error:err.status ? err.message : 'Ошибка сервера. Повторите попытку.'});});

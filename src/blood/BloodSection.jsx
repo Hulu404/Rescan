@@ -7,6 +7,7 @@ import { CameraCapture, canUseLiveCamera } from '../CameraCapture.jsx';
 import { needsConfirmation } from '../LabelFields.jsx';
 import { FormPreview } from './FormPreview.jsx';
 import { createBloodPdf } from './pdf.js';
+import { downloadInBrowser, downloadInTelegram, pdfDelivery, sendToChat } from './deliverPdf.js';
 import { recognizeCard } from './recognizeCard.js';
 
 const EMPTY = { cardNumber: '', fullName: '', birthDate: '', sex: '', cardDate: '' };
@@ -35,12 +36,14 @@ export function BloodSection({ zone, onDataChange }) {
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const worker = useRef(null);
   const gallery = useRef(null);
   const nativeCamera = useRef(null);
   // A reading started for an earlier photo or visit must not fill the fields of the current one.
   const scanGeneration = useRef(0);
+  const delivery = useMemo(pdfDelivery, []);
   const items = useMemo(() => form && layoutBloodForm(form.patient, form.procedure, form.sampleDate), [form]);
   const reading = progress !== null;
   // The card date is shown for reference only and does not go to the form, so it needs no confirmation.
@@ -64,7 +67,7 @@ export function BloodSection({ zone, onDataChange }) {
   function reset() {
     scanGeneration.current += 1;
     setProgress(null);
-    setPhoto(''); setFields(EMPTY); setReview({}); setCrops({}); setProcedure(''); setConfirmed(false); setError(''); setForm(null);
+    setPhoto(''); setFields(EMPTY); setReview({}); setCrops({}); setProcedure(''); setConfirmed(false); setError(''); setNotice(''); setForm(null);
   }
 
   function getWorker() {
@@ -106,23 +109,25 @@ export function BloodSection({ zone, onDataChange }) {
     setError(problem);
     if (problem) return;
     const patient = { ...fields, cardNumber: fields.cardNumber.trim(), fullName: fields.fullName.trim(), birthDate: fields.birthDate.trim() };
-    setForm({ patient, procedure, sampleDate: clinicDate(new Date(), zone) });
+    setNotice(''); setForm({ patient, procedure, sampleDate: clinicDate(new Date(), zone) });
   }
 
-  async function savePdf(share) {
-    setSaving(true); setError('');
+  // way: 'download' | 'chat' | 'share'. Inside Telegram 'download' and 'chat' go through our server (see deliverPdf.js).
+  async function savePdf(way) {
+    setSaving(true); setError(''); setNotice('');
     try {
       const file = new File([await createBloodPdf(items)], `blank-${form.patient.cardNumber.replace(/[^\dA-Za-zА-Яа-я-]/g, '')}.pdf`, { type: 'application/pdf' });
-      if (share) {
+      if (way === 'share') {
         if (!navigator.canShare?.({ files: [file] })) throw new Error('Это устройство не умеет передавать PDF. Нажмите «Скачать PDF».');
         await navigator.share({ files: [file] });
-        return;
+      } else if (way === 'chat') {
+        await sendToChat(file);
+        setNotice('Бланк отправлен в чат с ботом.');
+      } else if (delivery.nativeDownload) {
+        setNotice(await downloadInTelegram(file) ? 'Telegram скачивает бланк — он появится в загрузках телефона.' : 'Скачивание отменено. Можно отправить бланк в чат с ботом.');
+      } else {
+        downloadInBrowser(file);
       }
-      const url = URL.createObjectURL(file);
-      const link = document.createElement('a');
-      link.href = url; link.download = file.name;
-      document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (cause) {
       if (cause.name === 'AbortError') return;
       console.error('Blood form PDF failed', cause);
@@ -138,11 +143,15 @@ export function BloodSection({ zone, onDataChange }) {
     <section className="card blood">
       <div className="section-heading"><h2>Бланк готов</h2><span className="muted">{PROCEDURES[form.procedure].name}</span></div>
       {error && <div className="alert error" role="alert">{error}</div>}
+      {notice && <div className="alert notice" role="status">{notice}</div>}
       <FormPreview items={items} />
       <div className="capture-actions">
-        <button type="button" className="primary" disabled={saving} onClick={() => savePdf(false)}>{saving ? 'Готовим PDF…' : 'Скачать PDF'}</button>
-        {navigator.canShare && <button type="button" className="secondary" disabled={saving} onClick={() => savePdf(true)}>Поделиться / печать</button>}
+        {/* Old Telegram without the native downloader: a blob link would be dead there, only the chat works. */}
+        {(!delivery.inTelegram || delivery.nativeDownload) && <button type="button" className="primary" disabled={saving} onClick={() => savePdf('download')}>{saving ? 'Готовим PDF…' : 'Скачать PDF'}</button>}
+        {delivery.inTelegram && <button type="button" className={delivery.nativeDownload ? 'secondary' : 'primary'} disabled={saving} onClick={() => savePdf('chat')}>Отправить в чат</button>}
+        {navigator.canShare && <button type="button" className="secondary" disabled={saving} onClick={() => savePdf('share')}>Поделиться / печать</button>}
       </div>
+      {delivery.inTelegram && <p className="hint">В Telegram бланк ненадолго проходит через сервер клиники: там он не сохраняется и удаляется не позже чем через 5 минут. «Отправить в чат» оставляет бланк в переписке с ботом.</p>}
       <div className="capture-actions">
         <button type="button" className="text-button" onClick={() => setForm(null)}>Исправить данные</button>
         <button type="button" className="text-button" onClick={reset}>Следующий пациент</button>
