@@ -6,7 +6,7 @@ import { normalizeSerial } from './label.js';
 const CONFUSABLE = /[O0I1L]/;
 const CONFUSABLE_HINT = 'O и 0, I/L и 1 на этикетке выглядят почти одинаково';
 
-const MODEL_PATTERN = /^[A-Z0-9][A-Z0-9./-]{2,15}$/;
+const MODEL_PATTERN = /^[A-Z][A-Z0-9./-]{2,15}$/;
 const IOL_POWER_MIN = -15;
 const IOL_POWER_MAX = 45;
 const POWER_STEP = 0.25;
@@ -20,7 +20,7 @@ export function parseModelText(text) {
   const source = clean(text).toUpperCase();
   const tagged = source.match(/#\s*([A-Z0-9][A-Z0-9./-]*)/) ?? source.match(/\b(?:MODEL|МОДЕЛЬ)\s*[:#-]?\s*([A-Z0-9][A-Z0-9./-]*)/);
   const value = tagged?.[1] ?? '';
-  return MODEL_PATTERN.test(value) && /[A-Z]/.test(value) && /\d/.test(value) ? value : '';
+  return MODEL_PATTERN.test(value) && /\d/.test(value) ? value : '';
 }
 
 /**
@@ -147,9 +147,11 @@ export function resolveZeroOh(symbols) {
  */
 export function settleModel(voted, shape) {
   const value = shape ? shape.value : voted.value;
+  // A narrow initial O may look like a zero, but a text model cannot start with one.
+  if (value.startsWith('0')) return { ...voted, value: '', status: 'conflict' };
   const settled = shape && !shape.unresolved;
   if (!value || !/[O0]/.test(value) || settled) return { ...voted, value };
   const spellings = [value.replace(/0/g, 'O'), value.replace(/O/g, '0')];
-  const candidates = [...new Set([...spellings, ...voted.candidates])];
+  const candidates = [...new Set([...spellings, ...voted.candidates])].filter(candidate => MODEL_PATTERN.test(candidate));
   return { ...voted, value: '', status: 'conflict', candidates };
 }

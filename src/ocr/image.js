@@ -93,11 +93,12 @@ function otsu(hist, total) {
  * Renders a window of `source` in a frame rotated by `angle` (radians) around (cx, cy).
  * Window bounds are offsets from the centre along the rotated axes, in source pixels.
  */
-export function renderRotatedWindow(source, { cx, cy, angle, left, right, top, bottom, scale = 1 }) {
+export function renderRotatedWindow(source, { cx, cy, angle, left, right, top, bottom, scale = 1, smoothing = true }) {
   const canvas = makeCanvas((right - left) * scale, (bottom - top) * scale);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = smoothing;
   ctx.imageSmoothingQuality = 'high';
   ctx.scale(scale, scale);
   ctx.translate(-left, -top);
@@ -109,13 +110,20 @@ export function renderRotatedWindow(source, { cx, cy, angle, left, right, top, b
 
 /**
  * Bounding boxes of 4-connected dark regions of a toned (binarized) canvas, left to right.
+ * Optional one-pixel erosion separates glyphs joined by thin bridges.
  * @returns {{x0:number,y0:number,x1:number,y1:number,touchesBorder:boolean}[]}
  */
-export function darkComponents(canvas) {
+export function darkComponents(canvas, { erode = false } = {}) {
   const { width, height } = canvas;
   const px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
   const dark = new Uint8Array(width * height);
-  for (let i = 0, j = 0; j < dark.length; i += 4, j++) dark[j] = px[i] < 128 ? 1 : 0;
+  const stride = width * 4;
+  for (let i = 0, j = 0; j < dark.length; i += 4, j++) {
+    if (px[i] >= 128) continue;
+    if (erode && ((j % width && px[i - 4] >= 128) || (j % width < width - 1 && px[i + 4] >= 128)
+      || px[i - stride] >= 128 || px[i + stride] >= 128)) continue;
+    dark[j] = 1;
+  }
   const stack = new Int32Array(dark.length);
   const boxes = [];
   for (let start = 0; start < dark.length; start++) {

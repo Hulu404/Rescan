@@ -1,4 +1,4 @@
-// Locates the dark-blue model plate (white text on blue) that labels of this layout carry.
+// Locates the blue model plate (navy on the front, lighter on the side).
 // Geometry is measured from the image itself (connected component + second moments),
 // so position, scale and rotation are not tied to any particular photo.
 
@@ -16,8 +16,26 @@ const PLATE_MIN_BLUE_OVER_RED = 25;
 const PLATE_MIN_BLUE_OVER_GREEN = 15;
 const PLATE_MIN_SATURATION = 0.55;
 const PLATE_MAX_RED = 140;
+// Side backgrounds have B medians of 79–147 and saturation 0.50–0.74.
+// The front is much more saturated (0.88–0.90). The two masks overlap:
+// even pixels that pass the navy threshold can identify the side layout.
+const LIGHT_MIN_BLUE = 60;
+const LIGHT_MIN_SATURATION = 0.25;
+const LIGHT_MAX_SATURATION = 0.8;
+const LIGHT_BLUE_OVER_RED = 20;
+const LIGHT_BLUE_OVER_GREEN = 12;
+// Intact sides measure 0.28–0.31. A much thicker extent can include
+// pale film or a navy box edge that the combined mask joined to the plate.
+const MAX_SIDE_THICKNESS_RATIO = 0.36;
+const SIDE_CORE_MIN_SATURATION = 0.4;
 
-function isPlateBlue(r, g, b) {
+function isLightBlue(r, g, b) {
+  const gap = b - Math.min(r, g);
+  return b >= LIGHT_MIN_BLUE && b - r >= LIGHT_BLUE_OVER_RED && b - g >= LIGHT_BLUE_OVER_GREEN
+    && gap >= LIGHT_MIN_SATURATION * b && gap <= LIGHT_MAX_SATURATION * b;
+}
+
+function isNavy(r, g, b) {
   return b >= PLATE_MIN_BLUE && b - r >= PLATE_MIN_BLUE_OVER_RED && b - g >= PLATE_MIN_BLUE_OVER_GREEN
     && b - Math.min(r, g) >= PLATE_MIN_SATURATION * b && r < PLATE_MAX_RED;
 }
@@ -50,21 +68,27 @@ export function findFramedPlate(source) {
   const plates = detectPlates(source).filter(p => p.length >= MIN_FRAMED_LENGTH_SHARE * source.width);
   const ranked = plates
     .filter(p => !p.touchesBorder)
+    .flatMap(plate => [plate, { ...plate, angle: plate.angle + Math.PI }])
     .map(plate => ({ plate, offset: labelOffset(plate, source) }))
     .filter(({ offset }) => offset <= MAX_OFF_CENTRE)
     .sort((a, b) => a.offset - b.offset);
   return { plate: ranked[0]?.plate ?? null, found: plates.length };
 }
 
-/** Label centre to photo centre as a share of the photo side; the label may be upside down, so the nearer reading counts. */
+/** Rank both orientations so the returned angle points towards this label's code. */
 function labelOffset(plate, source) {
   const cos = Math.cos(plate.angle), sin = Math.sin(plate.angle);
   const along = LABEL_CENTRE.along * plate.length, across = LABEL_CENTRE.across * plate.length;
   const dx = along * cos - across * sin, dy = along * sin + across * cos;
-  return Math.min(...[1, -1].map(side => Math.max(
-    Math.abs(plate.cx + side * dx - source.width / 2) / source.width,
-    Math.abs(plate.cy + side * dy - source.height / 2) / source.height,
-  )));
+  return Math.max(
+    Math.abs(plate.cx + dx - source.width / 2) / source.width,
+    Math.abs(plate.cy + dy - source.height / 2) / source.height,
+  );
+}
+
+export function isCentralCode(box, source) {
+  return Math.abs((box.x + box.width / 2) / source.width - 0.5) <= MAX_OFF_CENTRE
+    && Math.abs((box.y + box.height / 2) / source.height - 0.5) <= MAX_OFF_CENTRE;
 }
 
 /** All plate-like regions, in source pixels. */
@@ -79,13 +103,46 @@ function detectPlates(source) {
   ctx.drawImage(source, 0, 0, width, height);
   const px = ctx.getImageData(0, 0, width, height).data;
 
-  const mask = new Uint8Array(width * height);
-  for (let i = 0, j = 0; j < mask.length; i += 4, j++) mask[j] = isPlateBlue(px[i], px[i + 1], px[i + 2]) ? 1 : 0;
-  const closed = closeHoles(mask, width, height);
-
-  return plateComponents(closed, mask, width, height).map(({ n, cx, cy, angle, length, thickness, touchesBorder }) => ({
-    cx: cx / scale, cy: cy / scale, angle, length: length / scale, thickness: thickness / scale, area: n, touchesBorder,
+  const navy = new Uint8Array(width * height);
+  const light = new Uint8Array(navy.length);
+  const combined = new Uint8Array(navy.length);
+  for (let i = 0, j = 0; j < navy.length; i += 4, j++) {
+    navy[j] = isNavy(px[i], px[i + 1], px[i + 2]);
+    light[j] = isLightBlue(px[i], px[i + 1], px[i + 2]);
+    combined[j] = navy[j] || light[j];
+  }
+  // Closing and moments must run independently: even a few pale edge pixels
+  // change the angle enough to break glyph segmentation on a marked front.
+  const components = mask => plateComponents(closeHoles(mask, width, height), mask, light, width, height);
+  const sides = separateSidePlates(components(combined).filter(plate => plate.isLight), light, px, components);
+  const remaining = components(navy).filter(plate => !sides.some(side => containsCentre(side, plate)));
+  return [...remaining, ...sides].map(({ n, cx, cy, angle, length, thickness, touchesBorder, isLight }) => ({
+    cx: cx / scale, cy: cy / scale, angle, length: length / scale, thickness: thickness / scale, area: n, touchesBorder, isLight,
   }));
+}
+
+function separateSidePlates(plates, light, px, components) {
+  const plausible = plate => plate.thickness <= MAX_SIDE_THICKNESS_RATIO * plate.length;
+  const joined = plates.filter(plate => !plausible(plate));
+  if (!joined.length) return plates;
+
+  // Remeasure only affected plates, excluding weak tints and saturated navy.
+  // Keep the relaxed mask for thin plates with glare elsewhere in the frame.
+  const core = light.map((blue, j) => {
+    const i = 4 * j, b = px[i + 2];
+    return blue && b - Math.min(px[i], px[i + 1]) >= SIDE_CORE_MIN_SATURATION * b;
+  });
+  const recovered = components(core).filter(plate => plausible(plate)
+    && joined.some(region => containsCentre(region, plate)));
+  return [...plates.filter(plausible), ...recovered];
+}
+
+// Discard navy fragments of the same side plate before ranking labels.
+function containsCentre(plate, fragment) {
+  const dx = fragment.cx - plate.cx, dy = fragment.cy - plate.cy;
+  const cos = Math.cos(plate.angle), sin = Math.sin(plate.angle);
+  return Math.abs(dx * cos + dy * sin) <= plate.length / 2
+    && Math.abs(-dx * sin + dy * cos) <= plate.thickness / 2;
 }
 
 // White letters punch holes into the blue mask; a horizontal+vertical dilation then erosion closes them.
@@ -112,7 +169,7 @@ function morph(mask, width, height, radius, value) {
 }
 
 // `raw` is the mask before closing: closing stretches a plate lying a few pixels from the border up to it.
-function plateComponents(mask, raw, width, height) {
+function plateComponents(mask, raw, light, width, height) {
   const seen = new Uint8Array(mask.length);
   const stack = new Int32Array(mask.length);
   const members = new Int32Array(mask.length);
@@ -121,11 +178,14 @@ function plateComponents(mask, raw, width, height) {
   for (let start = 0; start < mask.length; start++) {
     if (!mask[start] || seen[start]) continue;
     let top = 0, n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, touchesBorder = false;
+    let lightCount = 0, blueCount = 0;
     stack[top++] = start;
     seen[start] = 1;
     while (top) {
       const p = stack[--top];
       members[n] = p;
+      lightCount += raw[p] && light[p];
+      blueCount += raw[p];
       const x = p % width, y = (p - x) / width;
       if (raw[p] && (x === 0 || y === 0 || x === width - 1 || y === height - 1)) touchesBorder = true;
       n++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
@@ -147,7 +207,8 @@ function plateComponents(mask, raw, width, height) {
     const elongation = length / thickness, fill = n / (length * thickness);
     if (elongation < MIN_ELONGATION || elongation > MAX_ELONGATION || fill < MIN_FILL) continue;
     const angle = 0.5 * Math.atan2(2 * mu11, mu20 - mu02);
-    plates.push({ n, angle, touchesBorder, ...orientedExtent(members.subarray(0, n), width, cx, cy, angle) });
+    const isLight = lightCount > blueCount / 2;
+    plates.push({ n, angle, touchesBorder, isLight, ...orientedExtent(members.subarray(0, n), width, cx, cy, angle) });
   }
   return plates;
 }
