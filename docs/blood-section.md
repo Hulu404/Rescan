@@ -75,6 +75,7 @@
 | `shared/bloodForm.js` | Макет бланка в миллиметрах, один для предпросмотра и PDF |
 | `src/blood/recognizeCard.js` | Распознавание листа в браузере (Tesseract, русская модель), подчёркнутый пол |
 | `src/blood/BloodSection.jsx` | Экран раздела: снимок, проверка, процедура, бланк |
+| `src/blood/assets/clinic-logo.png`, `src/blood/images.js` | Логотип клиники в шапке бланка. Только PNG или JPEG: pdf-lib не встраивает SVG. Вписывается в рамку 24×15 мм с сохранением пропорций |
 | `src/blood/FormPreview.jsx` | Предпросмотр бланка в SVG |
 | `src/blood/pdf.js` | PDF в браузере (pdf-lib, шрифт Tinos) |
 | `tests/blood.test.js`, `tests/browser/blood.spec.js` | Тесты на вымышленном пациенте |

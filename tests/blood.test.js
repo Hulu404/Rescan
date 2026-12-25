@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formProblem, parseCardText, settleCard, settleSex, sexFromName, validDate, voteField } from '../shared/blood.js';
-import { layoutBloodForm } from '../shared/bloodForm.js';
+import { fitInto, layoutBloodForm } from '../shared/bloodForm.js';
 
 // Invented patient.
 const PAGE = `В АМБУЛАТОРНЫХ УСЛОВИЯХ № 20001234
@@ -70,4 +70,24 @@ test('each procedure marks its own tests', () => {
 test('patient data and the sampling date are on the form', () => {
   const values = layoutBloodForm(patient, 'laser', '22.12.2026').filter(item => item.role === 'value').map(item => item.value);
   assert.deepEqual(values, [patient.fullName, patient.cardNumber, patient.birthDate, '22.12.2026']);
+});
+
+test('the clinic logo takes the place of the old "med" stub, in the same box', () => {
+  const items = layoutBloodForm(patient, 'laser', '22.12.2026');
+  assert.deepEqual(items.filter(item => item.type === 'image'), [{ type: 'image', name: 'clinicLogo', x: 14, y: 11, width: 24, height: 15 }]);
+  assert.equal(items.some(item => item.type === 'text' && item.value === 'med'), false);
+});
+
+test('an image is fitted into its box with its proportions kept and centred', () => {
+  const box = { x: 14, y: 11, width: 24, height: 15 };
+  // The logo file is 1900 × 1240: limited by height, centred horizontally.
+  const logo = fitInto(box, { width: 1900, height: 1240 });
+  assert.ok(Math.abs(logo.height - 15) < 1e-9);
+  assert.ok(Math.abs(logo.width / logo.height - 1900 / 1240) < 1e-9);
+  assert.ok(Math.abs(logo.x - (14 + (24 - logo.width) / 2)) < 1e-9);
+  assert.equal(logo.y, 11);
+  // A wide picture is limited by width and centred vertically.
+  const wide = fitInto(box, { width: 400, height: 100 });
+  assert.deepEqual([wide.x, wide.width], [14, 24]);
+  assert.ok(Math.abs(wide.y - (11 + (15 - 6) / 2)) < 1e-9);
 });
