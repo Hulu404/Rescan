@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { PDFDocument } from 'pdf-lib';
 
 // OCR is replaced: this checks the scenario, not the reading quality. The patient is invented.
 const TEXT = ['В АМБУЛАТОРНЫХ УСЛОВИЯХ № 20001234', 'Дата заполнения медицинской карты: число 05 месяц 03 год 2026', 'Фамилия, имя, отчество (при наличии) пациента Примерова Ольга Тестовна', 'Дата рождения: 07.02.1961 Пол: муж. — 1, жен. — 2'].join('\n');
@@ -182,7 +183,7 @@ test('a plain browser offers no chat and sends nothing: the PDF is a local downl
   await expect(page.getByText('удаляется не позже')).toHaveCount(0);
 });
 
-test('the clinic logo is on the preview and embedded in the PDF', async ({ page }) => {
+test('the clinic logo is on the preview and embedded in the PDF, on a landscape A4 page', async ({ page }) => {
   await openBlood(page);
   await page.getByRole('button', { name: 'Женский' }).click();
   await page.getByRole('button', { name: 'Укол' }).click();
@@ -199,4 +200,7 @@ test('the clinic logo is on the preview and embedded in the PDF', async ({ page 
   const chunks = [];
   for await (const chunk of await (await download).createReadStream()) chunks.push(chunk);
   expect(Buffer.concat(chunks).toString('latin1')).toMatch(/\/Subtype\s*\/Image/);
+  // The page is a landscape A4 sheet (owner, 25.12): 297 × 210 mm = 841.89 × 595.28 pt.
+  const { width, height } = (await PDFDocument.load(Buffer.concat(chunks))).getPage(0).getSize();
+  expect([width.toFixed(0), height.toFixed(0)]).toEqual(['842', '595']);
 });
