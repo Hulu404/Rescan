@@ -3,6 +3,12 @@
 import { BLOCKS, PROCEDURES } from './blood.js';
 
 export const PAGE = { width: 210, height: 148 };
+// Printing (owner, 2026-12-25): the PDF page is an A4 sheet, landscape, and the form takes a quarter of it,
+// A6 (148 × 104 mm), in the top left corner, the size of the clinic's paper form. The layout stays in
+// PAGE millimetres; only the PDF scales and places it. The form's own margins (≥ 7 mm after scaling)
+// keep it inside a printer's unprintable edge.
+export const SHEET = { width: 297, height: 210 };
+export const FORM_ON_SHEET = { x: 0, y: 0, scale: 148 / PAGE.width };
 const LINE = 0.3;
 const ROW = 5.2;
 const TEXT = 3.5;

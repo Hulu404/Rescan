@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formProblem, parseCardText, settleCard, settleSex, sexFromName, validDate, voteField } from '../shared/blood.js';
-import { fitInto, layoutBloodForm } from '../shared/bloodForm.js';
+import { FORM_ON_SHEET, PAGE as FORM_PAGE, SHEET, fitInto, layoutBloodForm } from '../shared/bloodForm.js';
 
 // Invented patient.
 const PAGE = `В АМБУЛАТОРНЫХ УСЛОВИЯХ № 20001234
@@ -90,4 +90,20 @@ test('an image is fitted into its box with its proportions kept and centred', ()
   const wide = fitInto(box, { width: 400, height: 100 });
   assert.deepEqual([wide.x, wide.width], [14, 24]);
   assert.ok(Math.abs(wide.y - (11 + (15 - 6) / 2)) < 1e-9);
+});
+
+test('the printed form is a quarter of a landscape A4 sheet, A6, in its top left corner', () => {
+  assert.deepEqual(SHEET, { width: 297, height: 210 });
+  const width = FORM_PAGE.width * FORM_ON_SHEET.scale, height = FORM_PAGE.height * FORM_ON_SHEET.scale;
+  assert.ok(Math.abs(width - 148) < 1e-9);
+  assert.ok(Math.abs(height - 104.4) < 0.1);
+  assert.deepEqual([FORM_ON_SHEET.x, FORM_ON_SHEET.y], [0, 0]);
+  // Everything drawn stays at least 5 mm from the sheet edges, inside a printer's printable area.
+  const items = layoutBloodForm(patient, 'cataract', '22.12.2026');
+  const xs = items.flatMap(item => [item.x, item.x1, item.x2, item.x !== undefined && item.width !== undefined ? item.x + item.width : undefined]).filter(Number.isFinite);
+  const ys = items.flatMap(item => [item.y, item.y1, item.y2, item.y !== undefined && item.height !== undefined ? item.y + item.height : undefined]).filter(Number.isFinite);
+  assert.ok(Math.min(...xs) * FORM_ON_SHEET.scale >= 5);
+  assert.ok(Math.min(...ys) * FORM_ON_SHEET.scale >= 5);
+  assert.ok(Math.max(...xs) * FORM_ON_SHEET.scale <= width);
+  assert.ok(Math.max(...ys) * FORM_ON_SHEET.scale <= height);
 });
