@@ -181,3 +181,22 @@ test('a plain browser offers no chat and sends nothing: the PDF is a local downl
   await expect(page.getByRole('button', { name: 'Отправить в чат' })).toHaveCount(0);
   await expect(page.getByText('удаляется не позже')).toHaveCount(0);
 });
+
+test('the clinic logo is on the preview and embedded in the PDF', async ({ page }) => {
+  await openBlood(page);
+  await page.getByRole('button', { name: 'Женский' }).click();
+  await page.getByRole('button', { name: 'Укол' }).click();
+  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  const logo = page.getByRole('img', { name: 'Заполненный бланк анализов' }).locator('image');
+  await expect(logo).toHaveCount(1);
+  const href = await logo.getAttribute('href');
+  const served = await page.evaluate(async url => { const response = await fetch(url); return { ok: response.ok, type: response.headers.get('content-type') }; }, href);
+  expect(served).toEqual({ ok: true, type: 'image/png' });
+  // The old stub was a separate «med» text; the address line (www.medvedev.ru) stays.
+  expect(await page.locator('svg.blood-form text').allTextContents()).not.toContain('med');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Скачать PDF' }).click();
+  const chunks = [];
+  for await (const chunk of await (await download).createReadStream()) chunks.push(chunk);
+  expect(Buffer.concat(chunks).toString('latin1')).toMatch(/\/Subtype\s*\/Image/);
+});

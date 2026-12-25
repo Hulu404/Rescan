@@ -20,6 +20,13 @@ const TABLES = [
   { block: 'serology', x: 135, y: 98.6, width: 65, items: ['АТ к бледной трепонеме', 'Поверхностный АГ вируса Гепатита В', 'АТ к вирусу Гепатита С, сум.', 'АТ и АГ ВИЧ'].map(name => ({ text: [name], box: true })) },
 ];
 
+/** Fits an image of the given size into a box, keeping its proportions and centring it (like SVG "xMidYMid meet"). */
+export function fitInto(box, size) {
+  const scale = Math.min(box.width / size.width, box.height / size.height);
+  const width = size.width * scale, height = size.height * scale;
+  return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
+}
+
 const text = (value, x, y, size, options = {}) => ({ type: 'text', value, x, y, size, bold: false, align: 'left', ...options });
 const line = (x1, y1, x2, y2, width = LINE) => ({ type: 'line', x1, y1, x2, y2, width });
 
@@ -57,8 +64,8 @@ export function layoutBloodForm(patient, procedure, sampleDate) {
   const selected = new Set(PROCEDURES[procedure].blocks);
   const bold = { bold: true };
   return [
-    { type: 'rect', x: 14, y: 11, width: 24, height: 15, line: 0.5 },
-    text('med', 26, 21.5, 9, { align: 'center' }),
+    // The clinic logo, fitted into this box with its proportions kept (src/blood/assets/clinic-logo.png).
+    { type: 'image', name: 'clinicLogo', x: 14, y: 11, width: 24, height: 15 },
     text('МЕЖДУНАРОДНЫЙ ЦЕНТР ОХРАНЫ ЗДОРОВЬЯ', 41, 16, 5.3, bold),
     line(41, 18, 200, 18, 0.5),
     text('127018, г. Москва, ул. Октябрьская, д.2, т/факс (495) 681-23-45, www.medvedev.ru', 41, 22.5, 3.9, bold),
