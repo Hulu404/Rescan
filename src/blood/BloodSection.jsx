@@ -21,7 +21,7 @@ const PHOTO_TYPES = /^image\/(jpeg|png|webp|bmp)$/;
 const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
 
 /**
- * Photo of the card's first page → checked fields → procedure → tube stickers, one per block of tests.
+ * Photo of the card's first page → checked fields → procedure → tube stickers, one per block of tests, and a common one.
  * Prototype: nothing is saved, neither on the server nor on the device.
  * @param {{zone:string, onDataChange?:(hasData:boolean)=>void}} props
  */
@@ -187,7 +187,7 @@ export function BloodSection({ zone, onDataChange }) {
           <p className="hint">Карта заполнена: {fields.cardDate || 'дата не прочитана'}. На наклейки эта дата не идёт. Дата забора: {clinicDate(new Date(), zone)}, сегодня.</p>
           <div className="field"><div className="field-header"><span className="blood-label">Процедура</span></div>
             <Choice label="Процедура" options={Object.fromEntries(Object.entries(PROCEDURES).map(([key, { name }]) => [key, name]))} value={procedure} onChange={setProcedure} />
-            {procedure && <p className="hint">Будут наклейки: {PROCEDURES[procedure].blocks.map(block => BLOCKS[block].toLowerCase()).join(', ')}.</p>}
+            {procedure && <p className="hint">Будут наклейки: {PROCEDURES[procedure].blocks.map(block => BLOCKS[block].toLowerCase()).join(', ')} и общая со списком анализов.</p>}
           </div>
           {mustConfirm && <label className="confirm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />Выделенные поля сверены с картой</label>}
           <button type="submit" className="primary full">Сделать наклейки</button>

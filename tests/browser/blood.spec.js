@@ -26,7 +26,7 @@ test('card photo to a sticker and a PDF, with nothing sent to the server', async
   await page.getByRole('button', { name: 'Сделать наклейки' }).click();
   await expect(page.getByRole('alert')).toHaveText('Выберите процедуру');
   await page.getByRole('button', { name: 'Укол' }).click();
-  await expect(page.getByText('Будут наклейки: гемостаз.')).toBeVisible();
+  await expect(page.getByText('Будут наклейки: гемостаз и общая со списком анализов.')).toBeVisible();
   // The only doubtful field was the sex; once the employee picked it, nothing is left to confirm.
   await expect(page.getByLabel('Выделенные поля сверены с картой')).toHaveCount(0);
   await page.getByRole('button', { name: 'Сделать наклейки' }).click();
@@ -183,17 +183,17 @@ test('a plain browser offers no chat and sends nothing: the PDF is a local downl
   await expect(page.getByText('удаляется не позже')).toHaveCount(0);
 });
 
-test('cataract gives four stickers: a preview each and a 58 × 40 mm PDF page each', async ({ page }) => {
+test('cataract gives five stickers: a preview each and a 58 × 40 mm PDF page each', async ({ page }) => {
   await openBlood(page);
   await page.getByRole('button', { name: 'Женский' }).click();
   await page.getByRole('button', { name: 'Удаление катаракты' }).click();
   await page.getByRole('button', { name: 'Сделать наклейки' }).click();
-  await expect(page.getByRole('img', { name: /^Наклейка: / })).toHaveCount(4);
+  await expect(page.getByRole('img', { name: /^Наклейка: / })).toHaveCount(5);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Скачать PDF' }).click();
   const chunks = [];
   for await (const chunk of await (await download).createReadStream()) chunks.push(chunk);
   const sizes = (await PDFDocument.load(Buffer.concat(chunks))).getPages().map(item => item.getSize());
-  expect(sizes.map(({ width, height }) => [width, height].map(points => Math.round(points / 72 * 25.4 * 10) / 10))).toEqual(Array(4).fill([58, 40]));
+  expect(sizes.map(({ width, height }) => [width, height].map(points => Math.round(points / 72 * 25.4 * 10) / 10))).toEqual(Array(5).fill([58, 40]));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

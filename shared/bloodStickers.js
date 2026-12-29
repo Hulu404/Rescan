@@ -1,7 +1,9 @@
-// Tube stickers as drawing primitives in millimetres: one sticker per block of tests.
+// Tube stickers as drawing primitives in millimetres: one sticker per block of tests,
+// then the common one with the list of tests (summarySticker.js).
 // The on-screen preview and the PDF are both drawn from this one layout, so they cannot differ.
-// The look is the owner's approved sample (2026-12-29, stickers-primer.pdf): 58 × 40 mm, Tinos.
+// The look of the tube stickers is the owner's approved sample (2026-12-29, stickers-primer.pdf): 58 × 40 mm, Tinos.
 import { BLOCKS, PROCEDURES } from './blood.js';
+import { layoutSummary } from './summarySticker.js';
 
 export const STICKER = { width: 58, height: 40 };
 const MARGIN = 2.5;
@@ -26,7 +28,7 @@ const fittedSize = (value, { size, bold }) => Math.min(size, TEXT_WIDTH / Math.m
 
 function row(name, value) {
   const size = fittedSize(value, ROWS[name]);
-  return { value, x: MARGIN, y: ROWS[name].centre + BASELINE * size, size, bold: ROWS[name].bold };
+  return { type: 'text', font: 'serif', value, x: MARGIN, y: ROWS[name].centre + BASELINE * size, size, bold: ROWS[name].bold };
 }
 
 function nameLines(fullName) {
@@ -43,12 +45,13 @@ export function nameFitsSticker(fullName) {
  * @param {{cardNumber:string, fullName:string, birthDate:string}} patient
  * @param {'laser'|'cataract'|'injection'} procedure
  * @param {string} sampleDate  DD.MM.YYYY
- * @returns {{block:string, items:{value:string, x:number, y:number, size:number, bold:boolean}[]}[]} in printing order
+ * @returns {{key:string, title:string, items:object[]}[]} in printing order; items are texts and lines, mm
  */
 export function layoutStickers(patient, procedure, sampleDate) {
   const { surname, names } = nameLines(patient.fullName);
-  return PROCEDURES[procedure].blocks.map(block => ({
-    block,
+  const tubes = PROCEDURES[procedure].blocks.map(block => ({
+    key: block,
+    title: BLOCKS[block].toLowerCase(),
     items: [
       row('surname', surname),
       ...(names ? [row('names', names)] : []),
@@ -57,4 +60,5 @@ export function layoutStickers(patient, procedure, sampleDate) {
       row('block', BLOCKS[block]),
     ],
   }));
+  return [...tubes, { key: 'summary', title: 'все анализы', items: layoutSummary(patient, procedure, sampleDate, STICKER) }];
 }

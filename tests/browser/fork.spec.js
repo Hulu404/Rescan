@@ -92,7 +92,7 @@ test('leaving with patient data asks on the page first, then wipes everything', 
   await expect(page.locator('body')).not.toContainText('Примерова');
 });
 
-const STICKERS = { laser: ['Лазерная операция', ['серология']], injection: ['Укол', ['гемостаз']], cataract: ['Удаление катаракты', ['гематология', 'биохимия крови', 'гемостаз', 'серология']] };
+const STICKERS = { laser: ['Лазерная операция', ['серология', 'все анализы']], injection: ['Укол', ['гемостаз', 'все анализы']], cataract: ['Удаление катаракты', ['гематология', 'биохимия крови', 'гемостаз', 'серология', 'все анализы']] };
 for (const [key, [procedure, blocks]] of Object.entries(STICKERS)) {
   test(`${key}: only the stickers of «${procedure}»`, async ({ page }) => {
     await start(page);
