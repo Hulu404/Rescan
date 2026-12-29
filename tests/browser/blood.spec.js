@@ -14,7 +14,7 @@ async function openBlood(page, text = TEXT) {
   await page.getByLabel('Фото листа из галереи').setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
 }
 
-test('card photo to a filled form and a PDF, with nothing sent to the server', async ({ page }) => {
+test('card photo to a sticker and a PDF, with nothing sent to the server', async ({ page }) => {
   const sent = [];
   page.on('request', request => { if (request.method() !== 'GET') sent.push(request.url()); });
   await openBlood(page);
@@ -23,17 +23,17 @@ test('card photo to a filled form and a PDF, with nothing sent to the server', a
   await expect(page.getByLabel('Дата рождения')).toHaveValue('07.02.1961');
   // Sex is not guessed from the patronymic: the employee picks it from the card.
   await page.getByRole('button', { name: 'Женский' }).click();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
   await expect(page.getByRole('alert')).toHaveText('Выберите процедуру');
   await page.getByRole('button', { name: 'Укол' }).click();
-  await expect(page.getByText('Будут отмечены: гемостаз.')).toBeVisible();
+  await expect(page.getByText('Будут наклейки: гемостаз.')).toBeVisible();
   // The only doubtful field was the sex; once the employee picked it, nothing is left to confirm.
   await expect(page.getByLabel('Выделенные поля сверены с картой')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
-  await expect(page.getByRole('img', { name: 'Заполненный бланк анализов' })).toContainText('Примерова Ольга Тестовна');
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
+  await expect(page.getByRole('img', { name: 'Наклейка: гемостаз' })).toContainText('Ольга Тестовна');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Скачать PDF' }).click();
-  expect((await download).suggestedFilename()).toBe('blank-20001234.pdf');
+  expect((await download).suggestedFilename()).toBe('stickers-20001234.pdf');
   expect(sent).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Следующий пациент' }).click();
@@ -118,7 +118,7 @@ test('from opening the mini app to the PDF only the bodiless access request reac
   await expect(page.getByRole('textbox', { name: 'ФИО' })).toHaveValue('Примерова Ольга Тестовна');
   await page.getByRole('button', { name: 'Женский' }).click();
   await page.getByRole('button', { name: 'Лазерная операция' }).click();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Скачать PDF' }).click();
   await download;
@@ -139,14 +139,14 @@ async function openBloodInTelegram(page, version) {
   await page.route('**/api/blood/**', route => {
     const request = route.request();
     uploads.push({ path: new URL(request.url()).pathname, type: request.headers()['content-type'], name: request.headers()['x-file-name'] ?? '', pdf: (request.postDataBuffer() ?? Buffer.alloc(0)).subarray(0, 5).toString('latin1') });
-    return route.fulfill({ json: request.url().endsWith('/pdf-link') ? { path: '/api/blood/pdf/TOKEN', fileName: 'blank-2026-12-23-1405.pdf' } : { ok: true } });
+    return route.fulfill({ json: request.url().endsWith('/pdf-link') ? { path: '/api/blood/pdf/TOKEN', fileName: 'stickers-2026-12-23-1405.pdf' } : { ok: true } });
   });
   await page.getByRole('button', { name: 'Кровь' }).click();
   await galleryInput(page).setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: PIXEL });
   await expect(page.getByRole('textbox', { name: 'ФИО' })).toHaveValue('Примерова Ольга Тестовна');
   await page.getByRole('button', { name: 'Женский' }).click();
   await page.getByRole('button', { name: 'Укол' }).click();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
   return uploads;
 }
 
@@ -154,13 +154,13 @@ test('inside Telegram 8.0+ the PDF goes to the native downloader through a one-t
   const uploads = await openBloodInTelegram(page, 8);
   await expect(page.getByText('удаляется не позже чем через 5 минут')).toBeVisible();
   await page.getByRole('button', { name: 'Скачать PDF' }).click();
-  await expect(page.getByRole('status')).toContainText('Telegram скачивает бланк');
-  expect(await page.evaluate(() => window.__downloads)).toEqual([{ url: `${new URL(page.url()).origin}/api/blood/pdf/TOKEN`, file_name: 'blank-2026-12-23-1405.pdf' }]);
+  await expect(page.getByRole('status')).toContainText('Telegram скачивает наклейки');
+  expect(await page.evaluate(() => window.__downloads)).toEqual([{ url: `${new URL(page.url()).origin}/api/blood/pdf/TOKEN`, file_name: 'stickers-2026-12-23-1405.pdf' }]);
   await page.getByRole('button', { name: 'Отправить в чат' }).click();
-  await expect(page.getByRole('status')).toHaveText('Бланк отправлен в чат с ботом.');
+  await expect(page.getByRole('status')).toHaveText('Наклейки отправлены в чат с ботом.');
   expect(uploads).toEqual([
     { path: '/api/blood/pdf-link', type: 'application/pdf', name: '', pdf: '%PDF-' },
-    { path: '/api/blood/pdf-to-chat', type: 'application/pdf', name: 'blank-20001234.pdf', pdf: '%PDF-' },
+    { path: '/api/blood/pdf-to-chat', type: 'application/pdf', name: 'stickers-20001234.pdf', pdf: '%PDF-' },
   ]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -170,7 +170,7 @@ test('in Telegram older than 8.0 only the chat is offered: a download button wou
   await expect(page.getByRole('button', { name: 'Отправить в чат' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Скачать PDF' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Отправить в чат' }).click();
-  await expect(page.getByRole('status')).toHaveText('Бланк отправлен в чат с ботом.');
+  await expect(page.getByRole('status')).toHaveText('Наклейки отправлены в чат с ботом.');
   expect(uploads.map(upload => upload.path)).toEqual(['/api/blood/pdf-to-chat']);
 });
 
@@ -178,29 +178,22 @@ test('a plain browser offers no chat and sends nothing: the PDF is a local downl
   await openBlood(page);
   await page.getByRole('button', { name: 'Женский' }).click();
   await page.getByRole('button', { name: 'Укол' }).click();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
   await expect(page.getByRole('button', { name: 'Отправить в чат' })).toHaveCount(0);
   await expect(page.getByText('удаляется не позже')).toHaveCount(0);
 });
 
-test('the clinic logo is on the preview and embedded in the PDF, on a landscape A4 page', async ({ page }) => {
+test('cataract gives four stickers: a preview each and a 58 × 40 mm PDF page each', async ({ page }) => {
   await openBlood(page);
   await page.getByRole('button', { name: 'Женский' }).click();
-  await page.getByRole('button', { name: 'Укол' }).click();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
-  const logo = page.getByRole('img', { name: 'Заполненный бланк анализов' }).locator('image');
-  await expect(logo).toHaveCount(1);
-  const href = await logo.getAttribute('href');
-  const served = await page.evaluate(async url => { const response = await fetch(url); return { ok: response.ok, type: response.headers.get('content-type') }; }, href);
-  expect(served).toEqual({ ok: true, type: 'image/png' });
-  // The old stub was a separate «med» text; the address line (www.medvedev.ru) stays.
-  expect(await page.locator('svg.blood-form text').allTextContents()).not.toContain('med');
+  await page.getByRole('button', { name: 'Удаление катаракты' }).click();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
+  await expect(page.getByRole('img', { name: /^Наклейка: / })).toHaveCount(4);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Скачать PDF' }).click();
   const chunks = [];
   for await (const chunk of await (await download).createReadStream()) chunks.push(chunk);
-  expect(Buffer.concat(chunks).toString('latin1')).toMatch(/\/Subtype\s*\/Image/);
-  // The page is a landscape A4 sheet (owner, 25.12): 297 × 210 mm = 841.89 × 595.28 pt.
-  const { width, height } = (await PDFDocument.load(Buffer.concat(chunks))).getPage(0).getSize();
-  expect([width.toFixed(0), height.toFixed(0)]).toEqual(['842', '595']);
+  const sizes = (await PDFDocument.load(Buffer.concat(chunks))).getPages().map(item => item.getSize());
+  expect(sizes.map(({ width, height }) => [width, height].map(points => Math.round(points / 72 * 25.4 * 10) / 10))).toEqual(Array(4).fill([58, 40]));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

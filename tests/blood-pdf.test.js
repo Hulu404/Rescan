@@ -1,4 +1,4 @@
-// Blood form PDF routes: one-time link for Telegram's downloader and sending to the bot's chat.
+// Tube stickers PDF routes: one-time link for Telegram's downloader and sending to the bot's chat.
 // Work without a database; only allowed employees may upload; the downloader needs no header.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,7 +45,7 @@ test('an employee gets a one-time link; Telegram downloads the same PDF without 
   const { path, fileName } = await response.json();
   assert.match(path, /^\/api\/blood\/pdf\/[A-Za-z0-9_-]{43}$/);
   // The name goes through Telegram: a date and time only, no patient data.
-  assert.match(fileName, /^blank-\d{4}-\d{2}-\d{2}-\d{4}\.pdf$/);
+  assert.match(fileName, /^stickers-\d{4}-\d{2}-\d{2}-\d{4}\.pdf$/);
   const file = await realFetch(base + path);
   assert.equal(file.status, 200);
   assert.equal(file.headers.get('content-type'), 'application/pdf');
@@ -86,21 +86,21 @@ test('a PDF over the limit is refused with a clear text', async () => {
 
 test('the bot sends the PDF to the employee\'s chat with the given file name and a neutral caption', async () => {
   telegramCalls = []; telegramAnswer = { ok: true };
-  const response = await upload('pdf-to-chat', PDF, { 'X-File-Name': encodeURIComponent('blank-20001234.pdf') });
+  const response = await upload('pdf-to-chat', PDF, { 'X-File-Name': encodeURIComponent('stickers-20001234.pdf') });
   assert.equal(response.status, 200);
   assert.equal(telegramCalls.length, 1);
   assert.equal(telegramCalls[0].url, `https://api.telegram.org/bot${TOKEN}/sendDocument`);
   const form = telegramCalls[0].form;
   assert.equal(form.get('chat_id'), '42');
-  assert.equal(form.get('caption'), 'Бланк анализов');
-  assert.equal(form.get('document').name, 'blank-20001234.pdf');
+  assert.equal(form.get('caption'), 'Наклейки на пробирки');
+  assert.equal(form.get('document').name, 'stickers-20001234.pdf');
   assert.deepEqual(Buffer.from(await form.get('document').arrayBuffer()), PDF);
 });
 
 test('a strange file name for the chat is replaced with the neutral one', async () => {
   telegramCalls = []; telegramAnswer = { ok: true };
   await upload('pdf-to-chat', PDF, { 'X-File-Name': encodeURIComponent('../../evil".pdf') });
-  assert.match(telegramCalls[0].form.get('document').name, /^blank-\d{4}-\d{2}-\d{2}-\d{4}\.pdf$/);
+  assert.match(telegramCalls[0].form.get('document').name, /^stickers-\d{4}-\d{2}-\d{2}-\d{4}\.pdf$/);
 });
 
 test('when Telegram refuses, the employee is told to start the bot', async () => {

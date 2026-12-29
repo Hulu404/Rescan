@@ -107,7 +107,7 @@ export function settleCard(readings, underlinedSex) {
   return { fields: Object.fromEntries(CARD_FIELDS.map(key => [key, review[key].value])), review };
 }
 
-/** First problem that prevents making the form, or ''. */
+/** First problem that prevents making the stickers, or ''. */
 export function formProblem({ cardNumber, fullName, birthDate, sex }, procedure, now = new Date()) {
   if (!cardNumber?.trim()) return 'Введите номер карты';
   if (!fullName?.trim()) return 'Введите ФИО';

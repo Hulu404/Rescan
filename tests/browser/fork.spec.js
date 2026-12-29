@@ -26,15 +26,15 @@ async function enterBlood(page) {
   await page.getByRole('button', { name: 'Кровь' }).click();
   await expect(page.getByRole('button', { name: 'Камера' })).toBeVisible();
 }
-async function makeForm(page, procedure, sex = 'Женский') {
+async function makeStickers(page, procedure, sex = 'Женский') {
   // Sex is never guessed: the employee picks it from the card.
   const sexes = page.getByRole('group', { name: 'Пол' });
   if (!(await sexes.getByRole('button', { pressed: true }).count())) await sexes.getByRole('button', { name: sex }).click();
   await page.getByRole('button', { name: procedure }).click();
   const confirm = page.getByLabel('Выделенные поля сверены с картой');
   if (await confirm.count()) await confirm.check();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
-  await expect(page.getByRole('img', { name: 'Заполненный бланк анализов' })).toBeVisible();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
+  await expect(page.getByRole('img', { name: /^Наклейка: / }).first()).toBeVisible();
 }
 
 test('the first screen asks lenses or blood, with nothing chosen and nothing asked of the server', async ({ page }) => {
@@ -92,20 +92,16 @@ test('leaving with patient data asks on the page first, then wipes everything', 
   await expect(page.locator('body')).not.toContainText('Примерова');
 });
 
-// Every cross is two lines: one by the block title and one in each checkbox of the block.
-const MARKED = { laser: ['Лазерная операция', { hematology: 0, biochemistry: 0, hemostasis: 0, serology: 5 }], injection: ['Укол', { hematology: 0, biochemistry: 0, hemostasis: 4, serology: 0 }], cataract: ['Удаление катаракты', { hematology: 4, biochemistry: 10, hemostasis: 4, serology: 5 }] };
-for (const [key, [procedure, expected]] of Object.entries(MARKED)) {
-  test(`${key}: the form marks only the blocks of «${procedure}»`, async ({ page }) => {
+const STICKERS = { laser: ['Лазерная операция', ['серология']], injection: ['Укол', ['гемостаз']], cataract: ['Удаление катаракты', ['гематология', 'биохимия крови', 'гемостаз', 'серология']] };
+for (const [key, [procedure, blocks]] of Object.entries(STICKERS)) {
+  test(`${key}: only the stickers of «${procedure}»`, async ({ page }) => {
     await start(page);
     await enterBlood(page);
     await shoot(page);
     await expect(name(page)).toHaveValue('Примерова Ольга Тестовна');
-    await makeForm(page, procedure);
-    const counts = await page.locator('svg.blood-form line.mark').evaluateAll(lines => {
-      const crosses = (x, from, to) => lines.filter(line => { const x1 = Number(line.getAttribute('x1')), y1 = Number(line.getAttribute('y1')); return x1 > x - 7 && x1 < x && y1 >= from && y1 < to; }).length / 2;
-      return { hematology: crosses(20, 0, 148), biochemistry: crosses(74, 0, 148), hemostasis: crosses(135, 0, 93), serology: crosses(135, 93, 148) };
-    });
-    expect(counts).toEqual(expected);
+    await makeStickers(page, procedure);
+    const labels = await page.getByRole('img', { name: /^Наклейка: / }).evaluateAll(images => images.map(image => image.getAttribute('aria-label')));
+    expect(labels).toEqual(blocks.map(block => `Наклейка: ${block}`));
   });
 }
 
@@ -144,7 +140,7 @@ test('«Следующий пациент» leaves nothing of the previous one',
   await enterBlood(page);
   await shoot(page);
   await expect(name(page)).toHaveValue('Примерова Ольга Тестовна');
-  await makeForm(page, 'Удаление катаракты');
+  await makeStickers(page, 'Удаление катаракты');
   await page.getByRole('button', { name: 'Следующий пациент' }).click();
   await expect(page.getByText('Снимите первый лист карты')).toBeVisible();
   await expect(page.locator('main')).not.toContainText(/Примерова|20001234|07\.02\.1961/);
@@ -177,7 +173,7 @@ test('editing a field removes only its own recognition flag', async ({ page }) =
   await expect(field('Дата рождения').locator('.field-note')).toHaveCount(1);
 });
 
-test('a flagged field still left blocks the form until the employee confirms it against the card', async ({ page }) => {
+test('a flagged field still left blocks the stickers until the employee confirms it against the card', async ({ page }) => {
   // The two main passes disagree and the tie-break sides with the first: filled, but flagged.
   const texts = ['20001234', '20009999', '20001234'].map(number => PATIENT_A.replace('20001234', number));
   await start(page, worker(`const t=${JSON.stringify(texts)};return {data:{text:t[(n-1)%3],blocks:[]}};`));
@@ -186,12 +182,12 @@ test('a flagged field still left blocks the form until the employee confirms it 
   await page.getByRole('group', { name: 'Пол' }).getByRole('button', { name: 'Женский' }).click();
   await expect(card(page)).toHaveValue('20001234');
   await page.getByRole('button', { name: 'Укол' }).click();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
   await expect(page.getByRole('alert')).toContainText('Сверьте выделенные поля');
-  await expect(page.getByRole('img', { name: 'Заполненный бланк анализов' })).toHaveCount(0);
+  await expect(page.getByRole('img', { name: /^Наклейка: / })).toHaveCount(0);
   await page.getByLabel('Выделенные поля сверены с картой').check();
-  await page.getByRole('button', { name: 'Сформировать бланк' }).click();
-  await expect(page.getByRole('img', { name: 'Заполненный бланк анализов' })).toBeVisible();
+  await page.getByRole('button', { name: 'Сделать наклейки' }).click();
+  await expect(page.getByRole('img', { name: /^Наклейка: / }).first()).toBeVisible();
 });
 
 test('the sex is not guessed from the patronymic', async ({ page }) => {
@@ -211,7 +207,7 @@ test('Telegram asks before closing while patient data is on the screen', async (
   await shoot(page);
   await expect(name(page)).toHaveValue('Примерова Ольга Тестовна');
   await expect.poll(closing).toBe('on');
-  await makeForm(page, 'Укол');
+  await makeStickers(page, 'Укол');
   await page.getByRole('button', { name: 'Следующий пациент' }).click();
   await expect.poll(closing).toBe('off');
   await shoot(page);
@@ -230,6 +226,6 @@ test('390×844: the choice, the check and the ready form fit without horizontal 
   await shoot(page);
   await expect(name(page)).toHaveValue('Примерова Ольга Тестовна');
   expect(await fits()).toBe(true);
-  await makeForm(page, 'Удаление катаракты');
+  await makeStickers(page, 'Удаление катаракты');
   expect(await fits()).toBe(true);
 });

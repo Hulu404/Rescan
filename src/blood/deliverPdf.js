@@ -1,4 +1,4 @@
-// Getting the finished form PDF off the phone. Telegram's WebView ignores blob links, so inside
+// Getting the finished stickers PDF off the phone. Telegram's WebView ignores blob links, so inside
 // Telegram the PDF goes to our server for a one-time link (native downloader) or to the bot's chat.
 // In a plain browser it never leaves the device.
 

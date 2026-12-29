@@ -1,4 +1,4 @@
-// Hand-over of a finished blood form PDF to Telegram's native downloader (WebApp.downloadFile).
+// Hand-over of a finished tube stickers PDF to Telegram's native downloader (WebApp.downloadFile).
 // Telegram accepts only an HTTPS URL, so the phone uploads the PDF and gets a one-time link.
 // The file lives only in this process's memory: never on disk, in the database or in logs,
 // and it is gone after PDF_TTL_MS or PDF_MAX_FETCHES downloads, whichever comes first.

@@ -16,8 +16,8 @@ async function api(path,body){
 }
 function Icon({name,size=24}){const paths={scan:<><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M4 12h16"/><path d="M8 8h8v8H8z"/></>,plus:<path d="M12 5v14M5 12h14"/>,camera:<><path d="M4 6h4l2-3h4l2 3h4v14H4z"/><circle cx="12" cy="12" r="4"/></>,image:<><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-6 5 7"/></>,download:<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>,check:<path d="m5 12 4 4L19 6"/>,arrow:<path d="m14 6-6 6 6 6"/>};return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>}
 // Header label and footer line per section; the fork screen names neither.
-const SECTION_TEXT={lenses:{label:'УЧЁТ ЛИНЗ',footer:'Данные этикетки → Excel'},blood:{label:'АНАЛИЗЫ КРОВИ',footer:'Лист карты → бланк анализов'}};
-const SECTION_CHOICES=[['lenses','Линзы','Сессии: этикетки → реестр Excel'],['blood','Кровь','Лист карты → бланк анализов']];
+const SECTION_TEXT={lenses:{label:'УЧЁТ ЛИНЗ',footer:'Данные этикетки → Excel'},blood:{label:'АНАЛИЗЫ КРОВИ',footer:'Лист карты → наклейки на пробирки'}};
+const SECTION_CHOICES=[['lenses','Линзы','Сессии: этикетки → реестр Excel'],['blood','Кровь','Лист карты → наклейки на пробирки']];
 /** First screen: the employee picks a section; nothing is chosen in advance. */
 function SectionFork({onChoose}){return <section className="fork" aria-labelledby="fork-title"><div className="eyebrow">ОФТАЛЬМОЛОГИЯ · РАБОЧЕЕ ПРОСТРАНСТВО</div><h1 id="fork-title">Линзы или кровь?</h1><div className="fork-choices">{SECTION_CHOICES.map(([key,name,hint])=><button key={key} type="button" className="fork-choice" onClick={()=>onChoose(key)}><b>{name}</b><small>{hint}</small></button>)}</div></section>;}
 function App(){

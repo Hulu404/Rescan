@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createCardWorker } from './cardWorker.js';
 import { BLOCKS, PROCEDURES, formProblem } from '../../shared/blood.js';
-import { layoutBloodForm } from '../../shared/bloodForm.js';
+import { layoutStickers, nameFitsSticker } from '../../shared/bloodStickers.js';
 import { clinicDate } from '../../shared/label.js';
 import { CameraCapture, canUseLiveCamera } from '../CameraCapture.jsx';
 import { needsConfirmation } from '../LabelFields.jsx';
-import { FormPreview } from './FormPreview.jsx';
-import { createBloodPdf } from './pdf.js';
+import { StickerPreview } from './StickerPreview.jsx';
+import { createStickersPdf } from './pdf.js';
 import { downloadInBrowser, downloadInTelegram, pdfDelivery, sendToChat } from './deliverPdf.js';
 import { recognizeCard } from './recognizeCard.js';
 
@@ -21,7 +21,7 @@ const PHOTO_TYPES = /^image\/(jpeg|png|webp|bmp)$/;
 const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
 
 /**
- * Photo of the card's first page → checked fields → procedure → filled laboratory form.
+ * Photo of the card's first page → checked fields → procedure → tube stickers, one per block of tests.
  * Prototype: nothing is saved, neither on the server nor on the device.
  * @param {{zone:string, onDataChange?:(hasData:boolean)=>void}} props
  */
@@ -44,9 +44,9 @@ export function BloodSection({ zone, onDataChange }) {
   // A reading started for an earlier photo or visit must not fill the fields of the current one.
   const scanGeneration = useRef(0);
   const delivery = useMemo(pdfDelivery, []);
-  const items = useMemo(() => form && layoutBloodForm(form.patient, form.procedure, form.sampleDate), [form]);
+  const stickers = useMemo(() => form && layoutStickers(form.patient, form.procedure, form.sampleDate), [form]);
   const reading = progress !== null;
-  // The card date is shown for reference only and does not go to the form, so it needs no confirmation.
+  // The card date is shown for reference only and does not go to the stickers, so it needs no confirmation.
   const { cardDate: _reference, ...formReview } = review;
   const mustConfirm = needsConfirmation(formReview);
 
@@ -105,7 +105,7 @@ export function BloodSection({ zone, onDataChange }) {
 
   function makeForm(event) {
     event.preventDefault();
-    const problem = formProblem(fields, procedure) || (mustConfirm && !confirmed ? 'Сверьте выделенные поля с картой и отметьте подтверждение' : '');
+    const problem = formProblem(fields, procedure) || (!nameFitsSticker(fields.fullName) ? 'ФИО не помещается на наклейку читаемым шрифтом — сократите его' : '') || (mustConfirm && !confirmed ? 'Сверьте выделенные поля с картой и отметьте подтверждение' : '');
     setError(problem);
     if (problem) return;
     const patient = { ...fields, cardNumber: fields.cardNumber.trim(), fullName: fields.fullName.trim(), birthDate: fields.birthDate.trim() };
@@ -116,21 +116,21 @@ export function BloodSection({ zone, onDataChange }) {
   async function savePdf(way) {
     setSaving(true); setError(''); setNotice('');
     try {
-      const file = new File([await createBloodPdf(items)], `blank-${form.patient.cardNumber.replace(/[^\dA-Za-zА-Яа-я-]/g, '')}.pdf`, { type: 'application/pdf' });
+      const file = new File([await createStickersPdf(stickers)], `stickers-${form.patient.cardNumber.replace(/[^\dA-Za-zА-Яа-я-]/g, '')}.pdf`, { type: 'application/pdf' });
       if (way === 'share') {
         if (!navigator.canShare?.({ files: [file] })) throw new Error('Это устройство не умеет передавать PDF. Нажмите «Скачать PDF».');
         await navigator.share({ files: [file] });
       } else if (way === 'chat') {
         await sendToChat(file);
-        setNotice('Бланк отправлен в чат с ботом.');
+        setNotice('Наклейки отправлены в чат с ботом.');
       } else if (delivery.nativeDownload) {
-        setNotice(await downloadInTelegram(file) ? 'Telegram скачивает бланк — он появится в загрузках телефона.' : 'Скачивание отменено. Можно отправить бланк в чат с ботом.');
+        setNotice(await downloadInTelegram(file) ? 'Telegram скачивает наклейки — файл появится в загрузках телефона.' : 'Скачивание отменено. Можно отправить наклейки в чат с ботом.');
       } else {
         downloadInBrowser(file);
       }
     } catch (cause) {
       if (cause.name === 'AbortError') return;
-      console.error('Blood form PDF failed', cause);
+      console.error('Stickers PDF failed', cause);
       setError(cause.message || 'Не удалось создать PDF');
     } finally {
       setSaving(false);
@@ -141,17 +141,18 @@ export function BloodSection({ zone, onDataChange }) {
 
   if (form) return (
     <section className="card blood">
-      <div className="section-heading"><h2>Бланк готов</h2><span className="muted">{PROCEDURES[form.procedure].name}</span></div>
+      <div className="section-heading"><h2>Наклейки готовы</h2><span className="muted">{PROCEDURES[form.procedure].name}</span></div>
       {error && <div className="alert error" role="alert">{error}</div>}
       {notice && <div className="alert notice" role="status">{notice}</div>}
-      <FormPreview items={items} />
+      <StickerPreview stickers={stickers} />
+      <p className="hint">Наклейка 58×40 мм, наклеек: {stickers.length}. Печатайте в масштабе 100 %, без полей.</p>
       <div className="capture-actions">
         {/* Old Telegram without the native downloader: a blob link would be dead there, only the chat works. */}
         {(!delivery.inTelegram || delivery.nativeDownload) && <button type="button" className="primary" disabled={saving} onClick={() => savePdf('download')}>{saving ? 'Готовим PDF…' : 'Скачать PDF'}</button>}
         {delivery.inTelegram && <button type="button" className={delivery.nativeDownload ? 'secondary' : 'primary'} disabled={saving} onClick={() => savePdf('chat')}>Отправить в чат</button>}
         {navigator.canShare && <button type="button" className="secondary" disabled={saving} onClick={() => savePdf('share')}>Поделиться / печать</button>}
       </div>
-      {delivery.inTelegram && <p className="hint">В Telegram бланк ненадолго проходит через сервер клиники: там он не сохраняется и удаляется не позже чем через 5 минут. «Отправить в чат» оставляет бланк в переписке с ботом.</p>}
+      {delivery.inTelegram && <p className="hint">В Telegram файл с наклейками ненадолго проходит через сервер клиники: там он не сохраняется и удаляется не позже чем через 5 минут. «Отправить в чат» оставляет его в переписке с ботом.</p>}
       <div className="capture-actions">
         <button type="button" className="text-button" onClick={() => setForm(null)}>Исправить данные</button>
         <button type="button" className="text-button" onClick={reset}>Следующий пациент</button>
@@ -183,13 +184,13 @@ export function BloodSection({ zone, onDataChange }) {
           <Field id="blood-sex" label="Пол" info={review.sex} value={fields.sex}>
             <Choice label="Пол" options={{ М: 'Мужской', Ж: 'Женский' }} value={fields.sex} onChange={value => change('sex', value)} />
           </Field>
-          <p className="hint">Карта заполнена: {fields.cardDate || 'дата не прочитана'}. В бланк эта дата не идёт. Дата забора: {clinicDate(new Date(), zone)}, сегодня.</p>
+          <p className="hint">Карта заполнена: {fields.cardDate || 'дата не прочитана'}. На наклейки эта дата не идёт. Дата забора: {clinicDate(new Date(), zone)}, сегодня.</p>
           <div className="field"><div className="field-header"><span className="blood-label">Процедура</span></div>
             <Choice label="Процедура" options={Object.fromEntries(Object.entries(PROCEDURES).map(([key, { name }]) => [key, name]))} value={procedure} onChange={setProcedure} />
-            {procedure && <p className="hint">Будут отмечены: {PROCEDURES[procedure].blocks.map(block => BLOCKS[block].toLowerCase()).join(', ')}.</p>}
+            {procedure && <p className="hint">Будут наклейки: {PROCEDURES[procedure].blocks.map(block => BLOCKS[block].toLowerCase()).join(', ')}.</p>}
           </div>
           {mustConfirm && <label className="confirm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />Выделенные поля сверены с картой</label>}
-          <button type="submit" className="primary full">Сформировать бланк</button>
+          <button type="submit" className="primary full">Сделать наклейки</button>
         </form>
       )}
       {camera}

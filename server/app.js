@@ -47,7 +47,7 @@ function requireEmployee(req,res,next) {
 app.use('/api',(req,res,next) => { res.set('Cache-Control','no-store'); next(); });
 // The blood section only needs to know the employee may use it: no database, no patient data.
 app.get('/api/access',requireEmployee,(req,res)=>res.json({timeZone:zone}));
-// Blood form PDF out of the Telegram WebView, decided by the owner on 2026-12-23: the phone uploads
+// Tube stickers PDF out of the Telegram WebView, decided by the owner on 2026-12-23: the phone uploads
 // the finished PDF, the server keeps it only in memory (pdfRelay.js) or passes it straight to the bot.
 // Neither the PDF nor its name is logged, stored or put in the database. No database needed.
 const pdfRelay=createPdfRelay();
@@ -55,7 +55,7 @@ const readPdf=express.raw({type:'application/pdf',limit:PDF_MAX_BYTES});
 // Name for Telegram's downloader: the URL and the name pass through Telegram, so no patient data in them.
 const neutralPdfName=(now=new Date())=>{
  const part=type=>new Intl.DateTimeFormat('en-GB',{timeZone:zone,[type]:type==='year'?'numeric':'2-digit',...(type==='hour'?{hourCycle:'h23'}:{})}).format(now).padStart(2,'0');
- return `blank-${part('year')}-${part('month')}-${part('day')}-${part('hour')}${part('minute')}.pdf`;
+ return `stickers-${part('year')}-${part('month')}-${part('day')}-${part('hour')}${part('minute')}.pdf`;
 };
 const chatPdfName=header=>{
  let value='';
@@ -83,7 +83,7 @@ app.post('/api/blood/pdf-to-chat',requireEmployee,readPdf,async(req,res)=>{
  if(!/^\d+$/.test(req.owner))return res.status(400).json({error:'Отправка в чат доступна только при входе из Telegram'});
  const pdf=pdfBody(req,res);
  if(!pdf)return;
- const sent=await sendDocument({chatId:req.owner,blob:new Blob([pdf],{type:'application/pdf'}),fileName:chatPdfName(req.get('X-File-Name')),caption:'Бланк анализов'});
+ const sent=await sendDocument({chatId:req.owner,blob:new Blob([pdf],{type:'application/pdf'}),fileName:chatPdfName(req.get('X-File-Name')),caption:'Наклейки на пробирки'});
  if(!sent)return res.status(502).json({error:CHAT_HINT});
  res.json({ok:true});
 });
